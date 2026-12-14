@@ -1,7 +1,7 @@
 kind: Application
 apiVersion: nais.io/v1alpha1
 metadata:
-  name: pensjon-opptjening-godkjenning
+  name: pensjon-opptjening-godkjenner
   namespace: pensjonopptjening
   labels:
     team: pensjonopptjening
@@ -59,7 +59,7 @@ spec:
           - id: "7ef907b4-ec9f-47dd-ab41-4e54ba32ceb1" #pensjonopptjeningtest
           - id: "a899401f-9c6f-435f-8277-5078eb75ac48" #0000-CA-Pensjon Opptjening Administrasjon_skrivetilgang
   ingresses:
-    - https://pensjon-opptjening-godkjenning.intern.dev.nav.no
+    - https://pensjon-opptjening-godkjenner.intern.dev.nav.no
   accessPolicy:
     inbound:
       rules:
@@ -128,8 +128,8 @@ spec:
       - type: POSTGRES_18
         cascadingDelete: false
         diskAutoresize: true
-        name: pensjon-opptjening-godkjenning-dev
+        name: pensjon-opptjening-godkjenner-dev
         tier: db-custom-1-3840
         databases:
-          - name: pensjon-opptjening-godkjenning-dev
+          - name: pensjon-opptjening-godkjenner-dev
             envVarPrefix: DATABASE

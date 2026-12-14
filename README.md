@@ -106,7 +106,7 @@ Oppstartsoppsettet (`Miljøoppsett`, `Plattformkonfigurasjon`) validerer profil,
 
 1. Administrasjon sender `personId`, obligatorisk 11-sifret `fnr` og `begrunnelse` til `POST /api/godkjenning/innsyn/pol-innsyn` med aktivt miljøscope (`miljo.*`).
 2. Godkjenner lagrer `DATAUTTREKK`-tilgangsintensjonen i `innsynslogg` før eksterne kall, og får et `RegistrertIntensjon`-bevis bundet til opphavet.
-3. `PolInnsynUttrekk` henter fra POPP (`GET /popp/person/{personId}/pol-innsyn`) med maskintoken, kontrollerer at svaret matcher både `personId` og oppgitt `fnr`, og henter deretter utleveringer fra AFP API (`POST /api/pol-innsyn` med `{fnr}`).
+3. `PolInnsynUttrekk` henter fra POPP (`GET /popp/person/{personId}/pol-innsyn`) og kontrollerer at svaret matcher både `personId` og oppgitt `fnr`. Deretter henter den utleveringer fra AFP API (`POST /api/pol-innsyn` med `{fnr}`). Godkjenner bruker OBO-token på vegne av den innloggede brukeren i begge kallene. POPP avgjør tilgangen ut fra brukerens Entra ID-grupper, mens AFP API krever scopet `pol-innsyn.les`.
 4. Godkjenner returnerer ikke delvis svar hvis én kilde feiler. Vellykket svar returneres med `Cache-Control: no-store` og `intensjonId`. Administrasjon lager Excel-filen lokalt uten ekstra kvitteringskall til Godkjenner.
 
 ### Identifikatorer og tid

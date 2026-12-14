@@ -90,12 +90,11 @@ class PoppKlientTest {
     }
 
     @Test
-    fun `POL-innsyn bruker maskintoken for POPP-målet uten godkjenningsheadere`() {
+    fun `POL-innsyn bruker brukertoken for POPP-målet uten godkjenningsheadere`() {
         val personId = PoppPersonIdValue.fra("42")
-        every { tokenkilde.maskintoken(mål) } returns "maskintoken"
         server.expect(requestTo("${mål.baseUrl}/popp/person/42/pol-innsyn"))
             .andExpect(method(HttpMethod.GET))
-            .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer maskintoken"))
+            .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer popp-token"))
             .andExpect(headerDoesNotExist("Nav-Godkjenning-Id"))
             .andExpect(headerDoesNotExist("Nav-Godkjenning-Digest"))
             .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
@@ -104,7 +103,8 @@ class PoppKlientTest {
 
         assertEquals(objectMapper.readTree("{}"), respons)
         server.verify()
-        verify(exactly = 0) { tokenkilde.brukertoken(any()) }
+        verify(exactly = 1) { tokenkilde.brukertoken(mål) }
+        verify(exactly = 0) { tokenkilde.maskintoken(any()) }
     }
 
     @Test

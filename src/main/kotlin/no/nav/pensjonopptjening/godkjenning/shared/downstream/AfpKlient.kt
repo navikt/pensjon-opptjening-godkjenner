@@ -18,7 +18,7 @@ class AfpKlient(
         val headers = HttpHeaders().apply {
             contentType = MediaType.APPLICATION_JSON
             accept = listOf(MediaType.APPLICATION_JSON)
-            setBearerAuth(tokenkilde.maskintoken(mål))
+            setBearerAuth(tokenkilde.brukertoken(mål))
         }
         val body = try {
             restClient.post()

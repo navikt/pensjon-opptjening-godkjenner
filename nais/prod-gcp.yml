@@ -1,0 +1,100 @@
+kind: Application
+apiVersion: nais.io/v1alpha1
+metadata:
+  name: pensjon-opptjening-godkjenning
+  namespace: pensjonopptjening
+  labels:
+    team: pensjonopptjening
+spec:
+  env:
+    - name: SPRING_PROFILES_ACTIVE
+      value: prod-gcp
+    - name: GODKJENNING_MAAL_POPP_PROD_URL
+      value: https://pensjon-popp.prod-fss-pub.nais.io/popp/api
+    - name: GODKJENNING_MAAL_POPP_PROD_SCOPE
+      value: prod-fss.pensjonopptjening.pensjon-popp
+    - name: GODKJENNING_MAAL_AFP_URL
+      value: http://pensjon-opptjening-afp-api
+    - name: GODKJENNING_MAAL_AFP_SCOPE
+      value: prod-gcp.pensjonopptjening.pensjon-opptjening-afp-api
+    - name: GODKJENNING_MAAL_OMSORGBESTEM_URL
+      value: https://omsorgsopptjening-bestem-pensjonsopptjening.intern.nav.no
+    - name: GODKJENNING_MAAL_OMSORGBESTEM_SCOPE
+      value: prod-gcp.pensjonopptjening.omsorgsopptjening-bestem-pensjonsopptjening
+    - name: GODKJENNING_MAAL_OMSORGSTART_URL
+      value: https://omsorgsopptjening-start-innlesning.intern.nav.no
+    - name: GODKJENNING_MAAL_OMSORGSTART_SCOPE
+      value: prod-gcp.pensjonopptjening.omsorgsopptjening-start-innlesning
+    - name: GODKJENNING_MAAL_HJELPESTONAD_URL
+      value: https://omsorgsopptjening-hjelpestonad-db-proxy.prod-fss-pub.nais.io
+    - name: GODKJENNING_MAAL_HJELPESTONAD_SCOPE
+      value: prod-fss.pensjonopptjening.omsorgsopptjening-hjelpestonad-db-proxy
+  observability:
+    logging:
+      destinations:
+        - id: loki
+    autoInstrumentation:
+      enabled: true
+      runtime: java
+  azure:
+    application:
+      enabled: true
+      allowAllUsers: false
+      claims:
+        groups:
+          - id: "abd710c7-b01d-48e6-98b9-83ff615edf26"
+          - id: "6baaf09a-1246-4d9c-bc49-fe55e8d8fddc"
+  ingresses:
+    - https://pensjon-opptjening-godkjenning.intern.nav.no
+  accessPolicy:
+    inbound:
+      rules:
+        - application: pensjon-opptjening-administrasjon
+          namespace: pensjonopptjening
+          cluster: prod-gcp
+          permissions:
+            scopes:
+              - miljo.prod
+    outbound:
+      external:
+        - host: pensjon-popp.prod-fss-pub.nais.io
+        - host: omsorgsopptjening-bestem-pensjonsopptjening.intern.nav.no
+        - host: omsorgsopptjening-start-innlesning.intern.nav.no
+        - host: omsorgsopptjening-hjelpestonad-db-proxy.prod-fss-pub.nais.io
+      rules:
+        - application: pensjon-opptjening-afp-api
+        - application: logging
+          namespace: nais-system
+  image: {{ image }}
+  liveness:
+    path: /actuator/health/liveness
+    port: 8080
+    initialDelay: 50
+  readiness:
+    path: /actuator/health/readiness
+    port: 8080
+    initialDelay: 50
+  prometheus:
+    enabled: true
+    path: /actuator/prometheus
+  replicas:
+    min: 1
+    max: 2
+    scalingStrategy:
+      cpu:
+        thresholdPercentage: 90
+  resources:
+    limits:
+      memory: "512Mi"
+    requests:
+      memory: "256Mi"
+  gcp:
+    sqlInstances:
+      - type: POSTGRES_18
+        cascadingDelete: false
+        diskAutoresize: true
+        name: pensjon-opptjening-godkjenning-prod
+        tier: db-custom-2-7680
+        databases:
+          - name: pensjon-opptjening-godkjenning-prod
+            envVarPrefix: DATABASE

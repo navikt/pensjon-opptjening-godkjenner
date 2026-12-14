@@ -1,0 +1,13 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+godkjenning:
+  maal:
+    popp.q2: {url: '${POPP_URL:http://localhost:8080/popp/api}', scope: 'dev-fss.pensjonopptjening.pensjon-popp-q2'}
+    afp: {url: '${AFP_URL:http://localhost:8083}', scope: 'dev-gcp.pensjonopptjening.pensjon-opptjening-afp-api'}
+    omsorgbestem: {url: '${OMSORG_BESTEM_URL:http://localhost:8084}', scope: 'dev-gcp.pensjonopptjening.omsorgsopptjening-bestem-pensjonsopptjening'}
+    omsorgstart: {url: '${OMSORG_START_URL:http://localhost:8085}', scope: 'dev-gcp.pensjonopptjening.omsorgsopptjening-start-innlesning'}
+    hjelpestonad: {url: '${OMSORG_HJELPESTONAD_URL:http://localhost:8086}', scope: 'dev-fss.pensjonopptjening.omsorgsopptjening-hjelpestonad-db-proxy'}
+
+mock-oauth2-server:
+  port: ${MOCK_OAUTH2_PORT:8089}

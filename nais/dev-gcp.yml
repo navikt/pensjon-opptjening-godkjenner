@@ -1,0 +1,135 @@
+kind: Application
+apiVersion: nais.io/v1alpha1
+metadata:
+  name: pensjon-opptjening-godkjenning
+  namespace: pensjonopptjening
+  labels:
+    team: pensjonopptjening
+spec:
+  env:
+    - name: SPRING_PROFILES_ACTIVE
+      value: dev-gcp
+    - name: GODKJENNING_MILJO_AKTIVE
+      value: Q0,Q1,Q2,Q5
+    - name: GODKJENNING_MAAL_POPP_Q0_URL
+      value: https://pensjon-popp-q0.dev-fss-pub.nais.io/popp/api
+    - name: GODKJENNING_MAAL_POPP_Q0_SCOPE
+      value: dev-fss.pensjonopptjening.pensjon-popp-q0
+    - name: GODKJENNING_MAAL_POPP_Q1_URL
+      value: https://pensjon-popp-q1.dev-fss-pub.nais.io/popp/api
+    - name: GODKJENNING_MAAL_POPP_Q1_SCOPE
+      value: dev-fss.pensjonopptjening.pensjon-popp-q1
+    - name: GODKJENNING_MAAL_POPP_Q2_URL
+      value: https://pensjon-popp-q2.dev-fss-pub.nais.io/popp/api
+    - name: GODKJENNING_MAAL_POPP_Q2_SCOPE
+      value: dev-fss.pensjonopptjening.pensjon-popp-q2
+    - name: GODKJENNING_MAAL_POPP_Q5_URL
+      value: https://pensjon-popp-q5.dev-fss-pub.nais.io/popp/api
+    - name: GODKJENNING_MAAL_POPP_Q5_SCOPE
+      value: dev-fss.pensjonopptjening.pensjon-popp-q5
+    - name: GODKJENNING_MAAL_AFP_URL
+      value: http://pensjon-opptjening-afp-api
+    - name: GODKJENNING_MAAL_AFP_SCOPE
+      value: dev-gcp.pensjonopptjening.pensjon-opptjening-afp-api
+    - name: GODKJENNING_MAAL_OMSORGBESTEM_URL
+      value: https://omsorgsopptjening-bestem-pensjonsopptjening.intern.dev.nav.no
+    - name: GODKJENNING_MAAL_OMSORGBESTEM_SCOPE
+      value: dev-gcp.pensjonopptjening.omsorgsopptjening-bestem-pensjonsopptjening
+    - name: GODKJENNING_MAAL_OMSORGSTART_URL
+      value: https://omsorgsopptjening-start-innlesning.intern.dev.nav.no
+    - name: GODKJENNING_MAAL_OMSORGSTART_SCOPE
+      value: dev-gcp.pensjonopptjening.omsorgsopptjening-start-innlesning
+    - name: GODKJENNING_MAAL_HJELPESTONAD_URL
+      value: https://omsorgsopptjening-hjelpestonad-db-proxy.dev-fss-pub.nais.io
+    - name: GODKJENNING_MAAL_HJELPESTONAD_SCOPE
+      value: dev-fss.pensjonopptjening.omsorgsopptjening-hjelpestonad-db-proxy
+  observability:
+    logging:
+      destinations:
+        - id: loki
+    autoInstrumentation:
+      enabled: true
+      runtime: java
+  azure:
+    application:
+      enabled: true
+      allowAllUsers: false
+      claims:
+        groups:
+          - id: "7ef907b4-ec9f-47dd-ab41-4e54ba32ceb1" #pensjonopptjeningtest
+          - id: "a899401f-9c6f-435f-8277-5078eb75ac48" #0000-CA-Pensjon Opptjening Administrasjon_skrivetilgang
+  ingresses:
+    - https://pensjon-opptjening-godkjenning.intern.dev.nav.no
+  accessPolicy:
+    inbound:
+      rules:
+        - application: pensjon-opptjening-administrasjon
+          namespace: pensjonopptjening
+          cluster: dev-gcp
+          permissions:
+            scopes:
+              - miljo.q2
+        - application: pensjon-opptjening-administrasjon-q0
+          namespace: pensjonopptjening
+          cluster: dev-gcp
+          permissions:
+            scopes:
+              - miljo.q0
+        - application: pensjon-opptjening-administrasjon-q1
+          namespace: pensjonopptjening
+          cluster: dev-gcp
+          permissions:
+            scopes:
+              - miljo.q1
+        - application: pensjon-opptjening-administrasjon-q5
+          namespace: pensjonopptjening
+          cluster: dev-gcp
+          permissions:
+            scopes:
+              - miljo.q5
+    outbound:
+      external:
+        - host: pensjon-popp-q0.dev-fss-pub.nais.io
+        - host: pensjon-popp-q1.dev-fss-pub.nais.io
+        - host: pensjon-popp-q2.dev-fss-pub.nais.io
+        - host: pensjon-popp-q5.dev-fss-pub.nais.io
+        - host: omsorgsopptjening-bestem-pensjonsopptjening.intern.dev.nav.no
+        - host: omsorgsopptjening-start-innlesning.intern.dev.nav.no
+        - host: omsorgsopptjening-hjelpestonad-db-proxy.dev-fss-pub.nais.io
+      rules:
+        - application: pensjon-opptjening-afp-api
+        - application: logging
+          namespace: nais-system
+  image: {{ image }}
+  liveness:
+    path: /actuator/health/liveness
+    port: 8080
+    initialDelay: 30
+  readiness:
+    path: /actuator/health/readiness
+    port: 8080
+    initialDelay: 30
+  prometheus:
+    enabled: true
+    path: /actuator/prometheus
+  replicas:
+    min: 1
+    max: 2
+    scalingStrategy:
+      cpu:
+        thresholdPercentage: 90
+  resources:
+    limits:
+      memory: "512Mi"
+    requests:
+      memory: "256Mi"
+  gcp:
+    sqlInstances:
+      - type: POSTGRES_18
+        cascadingDelete: false
+        diskAutoresize: true
+        name: pensjon-opptjening-godkjenning-dev
+        tier: db-custom-1-3840
+        databases:
+          - name: pensjon-opptjening-godkjenning-dev
+            envVarPrefix: DATABASE

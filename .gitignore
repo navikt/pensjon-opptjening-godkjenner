@@ -1,0 +1,15 @@
+.gradle/
+.idea/
+.kotlin/
+.DS_Store
+.pi/
+build/
+docs/
+*.class
+*.log
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.iml
+*.iws
+hs_err_pid*
+replay_pid*

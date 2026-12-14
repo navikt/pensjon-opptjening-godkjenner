@@ -1,0 +1,5 @@
+org.springframework.test.context.TestExecutionListener=\
+no.nav.pensjonopptjening.godkjenning.TestklasseSporing
+
+org.springframework.context.ApplicationContextInitializer=\
+no.nav.pensjonopptjening.godkjenning.KontekstTidsmaler

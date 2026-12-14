@@ -1,0 +1,38 @@
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, prometheus
+  endpoint:
+    health:
+      group:
+        readiness:
+          include:
+            - readinessState
+            - db
+      probes:
+        enabled: true
+
+spring:
+  datasource:
+    url: ${DATABASE_JDBC_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+
+no.nav.security.jwt:
+  issuer:
+    azuread:
+      discovery-url: ${AZURE_APP_WELL_KNOWN_URL}
+      accepted-audience: ${AZURE_APP_CLIENT_ID}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod-gcp
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

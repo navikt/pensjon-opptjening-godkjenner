@@ -1,6 +1,7 @@
 package no.nav.pensjonopptjening.godkjenning.innsyn
 
 import no.nav.pensjonopptjening.godkjenning.innsyn.application.PolInnsynUttrekk
+import no.nav.pensjonopptjening.godkjenning.innsyn.application.PoppInnsynUtfører
 import no.nav.pensjonopptjening.godkjenning.innsyn.persistence.InnsynsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.AfpKlient
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.Målkatalog
@@ -21,4 +22,11 @@ class Innsynskonfigurasjon {
         poppKlient: PoppKlient,
         afpKlient: AfpKlient,
     ): PolInnsynUttrekk = PolInnsynUttrekk(innsynsloggRepository, målkatalog, poppKlient, afpKlient)
+
+    @Bean
+    fun poppInnsynUtfører(
+        innsynsloggRepository: InnsynsloggRepository,
+        målkatalog: Målkatalog,
+        poppKlient: PoppKlient,
+    ): PoppInnsynUtfører = PoppInnsynUtfører(innsynsloggRepository, målkatalog, poppKlient)
 }

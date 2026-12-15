@@ -86,6 +86,14 @@ enum class InnsynsSubjektType {
 value class Innsynsfunksjon private constructor(val value: String) {
     companion object {
         val POL_INNSYN = fra("POL_INNSYN")
+        val PERSON_SOK = fra("PERSON_SOK")
+        val PERSON_HENT = fra("PERSON_HENT")
+        val PGI_HENT_KUN_LES = fra("PGI_HENT_KUN_LES")
+        val PGI_HENT_LAGRE = fra("PGI_HENT_LAGRE")
+        val PGI_SYNKRONISERING_SJEKK = fra("PGI_SYNKRONISERING_SJEKK")
+        val PGI_SYNKRONISERING_HENTLOGG_PERSON = fra("PGI_SYNKRONISERING_HENTLOGG_PERSON")
+        val PGI_OPPFOLGING_LEGGTIL = fra("PGI_OPPFOLGING_LEGGTIL")
+        val PGI_FEILINFO_SETT_STATUS = fra("PGI_FEILINFO_SETT_STATUS")
 
         fun fra(raw: String): Innsynsfunksjon = Innsynsfunksjon(raw.trim().also {
             require(it.isNotEmpty() && it.length <= 100) { "Ugyldig innsynsfunksjon" }

@@ -11,9 +11,19 @@ import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.web.client.HttpStatusCodeException
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientException
 import org.springframework.web.client.body
 import org.springframework.web.client.toEntity
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+
+sealed interface PoppSvar {
+    data class Ok(val json: JsonNode) : PoppSvar
+    data class HttpFeil(val status: HttpStatusCode, val message: String?) : PoppSvar
+    data object Utilgjengelig : PoppSvar
+    data object UgyldigSvar : PoppSvar
+}
 
 class PoppKlient(
     private val tokenkilde: Tokenkilde,
@@ -66,6 +76,71 @@ class PoppKlient(
         } catch (e: HttpStatusCodeException) {
             e.statusCode
         }
+    }
+
+    fun hentJson(mål: Mål, sti: String): PoppSvar {
+        val headers = HttpHeaders().apply {
+            accept = listOf(MediaType.APPLICATION_JSON)
+            setBearerAuth(tokenkilde.brukertoken(mål))
+        }
+        return lesJsonSvar(mål.baseUrl) {
+            restClient.get()
+                .uri(url(mål, sti))
+                .headers { it.addAll(headers) }
+                .retrieve()
+                .body<String>()
+        }
+    }
+
+    fun postJson(mål: Mål, sti: String, body: Any): PoppSvar {
+        val headers = HttpHeaders().apply {
+            accept = listOf(MediaType.APPLICATION_JSON)
+            contentType = MediaType.APPLICATION_JSON
+            setBearerAuth(tokenkilde.brukertoken(mål))
+        }
+        val payload = objectMapper.writeValueAsString(body)
+        return lesJsonSvar(mål.baseUrl) {
+            restClient.post()
+                .uri(url(mål, sti))
+                .headers { it.addAll(headers) }
+                .body(payload)
+                .retrieve()
+                .body<String>()
+        }
+    }
+
+    private fun lesJsonSvar(baseUrl: String, kall: () -> String?): PoppSvar {
+        val body = try {
+            kall()
+        } catch (e: HttpStatusCodeException) {
+            log.error("POPP svarte med HTTP ${e.statusCode.value()} ($baseUrl)", e)
+            return PoppSvar.HttpFeil(e.statusCode, lesFeilmelding(e.responseBodyAsString))
+        } catch (e: RestClientException) {
+            log.error("Kall mot POPP feilet ($baseUrl)", e)
+            return PoppSvar.Utilgjengelig
+        }
+
+        if (body.isNullOrBlank()) {
+            log.warn("POPP returnerte tom respons ($baseUrl)")
+            return PoppSvar.UgyldigSvar
+        }
+        return try {
+            PoppSvar.Ok(objectMapper.readTree(body))
+        } catch (e: JacksonException) {
+            log.error("POPP returnerte ugyldig JSON ($baseUrl)", e)
+            PoppSvar.UgyldigSvar
+        }
+    }
+
+    private fun lesFeilmelding(rawBody: String): String? {
+        if (rawBody.isBlank()) return null
+        val node = try {
+            objectMapper.readTree(rawBody)
+        } catch (_: JacksonException) {
+            return null
+        }
+        val melding = node.get("message")?.takeIf { it.isString }?.asString()?.trim()
+        return melding?.takeIf { it.isNotEmpty() }
     }
 
     private fun url(mål: Mål, sti: String, query: QueryString? = null): String = buildString {

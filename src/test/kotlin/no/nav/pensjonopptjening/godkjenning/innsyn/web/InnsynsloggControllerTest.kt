@@ -39,6 +39,23 @@ class InnsynsloggControllerTest {
     }
 
     @Test
+    fun `PERSON_SOK med FNR lagrer INTENSJON og kan avsluttes som FULLFORT`() {
+        val response = post(
+            """{"funksjon":"PERSON_SOK","subjekt":{"type":"FNR","verdi":"12345678901"}}""",
+        )
+
+        assertEquals(201, response.statusCode(), response.body())
+        assertTrue(response.body().contains("\"status\":\"INTENSJON\""))
+        assertEquals("FNR", jdbc.enesteInnsynssubjekttype())
+        assertEquals("12345678901", jdbc.enesteInnsynssubjekt())
+
+        val id = Regex("\"id\":\"(\\d+)\"").find(response.body())!!.groupValues[1]
+        val fullført = patchPath("/api/godkjenning/innsyn/$id", """{"status":"FULLFORT"}""")
+        assertEquals(200, fullført.statusCode(), fullført.body())
+        assertTrue(fullført.body().contains("\"status\":\"FULLFORT\""))
+    }
+
+    @Test
     fun `registrering med POPP person-ID lagrer INTENSJON og kan avsluttes én gang som FULLFORT`() {
         val response = post(
             """{"funksjon":"hent person med personId","subjekt":{"type":"PERSON_ID","verdi":"26492518"}}""",

@@ -6,11 +6,11 @@ import no.nav.pensjonopptjening.godkjenning.shared.time.tilDatabaseTid
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations
 import org.springframework.jdbc.core.queryForObject
 
-internal fun NamedParameterJdbcOperations.lagreHistoriskIkkePersonbundetUttrekkIQ2(registrertAt: Instant) =
+internal fun NamedParameterJdbcOperations.lagreHistoriskInnsynUtenSubjektIQ2(registrertAt: Instant) =
     update(
         """
-        INSERT INTO innsynslogg(aktor, operasjon, funksjon, subjekt_type, korrelasjons_id, registrert_at, miljo, avsender_klient_id)
-        VALUES ('audit-user', 'DATAUTTREKK', 'hent liste', 'IKKE_PERSONBUNDET', :korrelasjonsId, :registrertAt, 'Q2', :klientId)
+        INSERT INTO innsynslogg(aktor, funksjon, korrelasjons_id, status, registrert_at, avsluttet_at, miljo, avsender_klient_id)
+        VALUES ('audit-user', 'hent liste', :korrelasjonsId, 'FULLFORT', :registrertAt, :registrertAt, 'Q2', :klientId)
         """.trimIndent(),
         mapOf(
             "korrelasjonsId" to UUID.randomUUID().toString(),
@@ -41,16 +41,22 @@ internal fun NamedParameterJdbcOperations.endreInnsynsfunksjon(id: Long, funksjo
     update("UPDATE innsynslogg SET funksjon = :funksjon WHERE id = :id", mapOf("id" to id, "funksjon" to funksjon))
 
 internal fun NamedParameterJdbcOperations.nullstillBestillingOgInnsyn() =
-    jdbcOperations.execute("TRUNCATE TABLE innsynslogg, revisjonslogg, beslutning, bestilling CASCADE")
+    jdbcOperations.execute("TRUNCATE TABLE innsynslogg, bestillingslogg, bestilling CASCADE")
 
 internal fun org.springframework.jdbc.core.JdbcOperations.tømInnsynsloggUtenKaskade() =
     execute("TRUNCATE TABLE innsynslogg")
 
-internal fun org.springframework.jdbc.core.JdbcOperations.hentEnesteIntensjonId() =
+internal fun org.springframework.jdbc.core.JdbcOperations.hentEnesteInnsynsloggId() =
     queryForObject("SELECT id FROM innsynslogg", Long::class.java)
 
-internal fun org.springframework.jdbc.core.JdbcOperations.hentEnestePolIntensjon() =
-    queryForMap("SELECT aktor, miljo, avsender_klient_id, subjekt, begrunnelse, korrelasjons_id FROM innsynslogg")
+internal fun org.springframework.jdbc.core.JdbcOperations.hentEnestePolInnsyn() =
+    queryForMap(
+        """
+        SELECT aktor, miljo, avsender_klient_id, funksjon, subjekt_type, subjekt,
+               begrunnelse, korrelasjons_id, status, feilarsak, registrert_at, avsluttet_at
+        FROM innsynslogg
+        """.trimIndent(),
+    )
 
 internal fun org.springframework.jdbc.core.JdbcOperations.antallBestillinger() =
     queryForObject("SELECT count(*) FROM bestilling", Int::class.java)

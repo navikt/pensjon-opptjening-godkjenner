@@ -2,32 +2,26 @@ package no.nav.pensjonopptjening.godkjenning.bestilling.application
 
 import java.time.Clock
 import java.time.Instant
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Beslutning
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Hasteoverstyrt
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Ordinær
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Overstyring
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Revisjonslogg
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Revisjonshendelse
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BeslutningRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.RevisjonsloggRepository
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.UpdateResult
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.toUpdateResult
+import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
-import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionOperations
 
 class Overstyr(
     private val repository: BestillingRepository,
-    private val beslutningRepository: BeslutningRepository,
-    private val revisjonsloggRepository: RevisjonsloggRepository,
+    private val bestillingsloggRepository: BestillingsloggRepository,
     private val utfører: Bestillingsutfører,
-    transactionManager: PlatformTransactionManager,
+    transactionOperations: TransactionOperations,
     clock: Clock,
 ) {
-    private val utførelsesløp = Utførelsesløp(revisjonsloggRepository, transactionManager, clock)
+    private val utførelsesløp = Utførelsesløp(bestillingsloggRepository, transactionOperations, clock)
 
     fun utfør(kaller: Kaller, id: Long, begrunnelse: String): GodkjenningsResultat<LagretBestilling> {
         val aktør = kaller.actor
@@ -67,10 +61,17 @@ class Overstyr(
         begrunnelse: Begrunnelse,
         tidspunkt: Instant,
     ): GodkjenningsResultat<Utførelsesløp.Klargjort> {
-        if (bestillinger.markerOverride(bestilling.id, aktør.value, begrunnelse.value, tidspunkt).toUpdateResult() != UpdateResult.Changed) {
+        if (!bestillinger.markerOverride(bestilling.id, aktør.value, begrunnelse.value, tidspunkt)) {
             return ikkeKlar()
         }
-        registrerOverstyringsbeslutning(bestilling, aktør, begrunnelse, tidspunkt)
+        bestillingsloggRepository.opprettLogg(
+            bestillingId = bestilling.id,
+            aktør = aktør,
+            hendelse = Bestillingshendelse.OVERRIDET,
+            bestillingsdigest = bestilling.bestillingsdigest,
+            opprettetAt = tidspunkt,
+            detaljer = begrunnelse.value,
+        )
         return GodkjenningsResultat.Ok(
             Utførelsesløp.Klargjort(bestilling.medForløp(Hasteoverstyrt(Overstyring(aktør.value, tidspunkt, begrunnelse.value)))),
         )
@@ -82,32 +83,10 @@ class Overstyr(
         aktør: Navident,
         tidspunkt: Instant,
     ): GodkjenningsResultat<Utførelsesløp.Klargjort> {
-        if (bestillinger.claimOverrideExecution(bestilling.id, aktør.value, tidspunkt).toUpdateResult() != UpdateResult.Changed) {
+        if (!bestillinger.claimOverrideExecution(bestilling.id, aktør.value, tidspunkt)) {
             return ikkeKlar()
         }
         return GodkjenningsResultat.Ok(Utførelsesløp.Klargjort(bestilling, "overstyrt utførelse forsøkt på nytt"))
-    }
-
-    private fun registrerOverstyringsbeslutning(
-        bestilling: LagretBestilling,
-        aktør: Navident,
-        begrunnelse: Begrunnelse,
-        tidspunkt: Instant,
-    ) {
-        beslutningRepository.opprettBeslutning(
-            Beslutning.Ny(
-                bestillingId = bestilling.id, besluttetAv = aktør, besluttetAt = tidspunkt,
-                beslutning = Beslutning.Beslutningstype.OVERRIDET, bestillingsdigest = bestilling.bestillingsdigest,
-                begrunnelse = begrunnelse,
-            ),
-        )
-        revisjonsloggRepository.opprettLogg(
-            Revisjonslogg.Ny(
-                bestillingId = bestilling.id, aktør = aktør, action = Revisjonshendelse.OVERRIDET,
-                detaljer = begrunnelse.value, bestillingsdigest = bestilling.bestillingsdigest,
-                opprettetAt = tidspunkt,
-            ),
-        )
     }
 
     private fun ikkeKlar() = GodkjenningsResultat.UgyldigTilstand("Bestilling kan ikke overstyres eller har allerede et utførelseskrav")

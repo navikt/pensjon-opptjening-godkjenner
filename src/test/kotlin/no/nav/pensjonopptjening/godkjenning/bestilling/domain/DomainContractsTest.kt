@@ -27,7 +27,7 @@ class DomainContractsTest {
     fun `ny bestilling har beslutningsstatus VENTER`() {
         val bestilling = bestilling()
 
-        assertEquals(Beslutningsstatus.Venter, bestilling.beslutningsstatus)
+        assertEquals(Beslutningsstatus.VENTER, bestilling.beslutningsstatus)
         assertEquals("VENTER", bestilling.beslutningsstatus.wireValue)
     }
 
@@ -191,11 +191,11 @@ class DomainContractsTest {
             status = LagretBestilling.Bestillingsstatus.GODKJENT,
             utførelse = Utførelse.Kjører(tidspunkt, "executor"),
         )
-        val førMargin = tidspunkt.plus(Bestillingstilstandsregler.AVSTEMMINGSMARGIN).minusSeconds(1)
+        val førMargin = tidspunkt.plus(LagretBestilling.AVSTEMMINGSMARGIN).minusSeconds(1)
         assertEquals(false, running.kanAvstemmes(førMargin))
         assertEquals(emptySet(), running.tillatteHandlinger(førMargin))
 
-        val vedMargin = tidspunkt.plus(Bestillingstilstandsregler.AVSTEMMINGSMARGIN)
+        val vedMargin = tidspunkt.plus(LagretBestilling.AVSTEMMINGSMARGIN)
         assertEquals(true, running.kanAvstemmes(vedMargin))
         assertEquals(setOf(LagretBestilling.TillattHandling.AVSTEM), running.tillatteHandlinger(vedMargin))
     }
@@ -249,14 +249,16 @@ class DomainContractsTest {
     }
 
     @Test
-    fun `avvisningsbeslutning kan ikke opprettes uten begrunnelse`() {
+    fun `avvisningshendelse kan ikke opprettes uten begrunnelse`() {
         assertFailsWith<IllegalArgumentException> {
-            Beslutning.Ny(
+            Bestillingslogg(
+                id = 1L,
                 bestillingId = 1L,
-                besluttetAv = Navident.fra("checker"),
-                besluttetAt = tidspunkt,
-                beslutning = Beslutning.Beslutningstype.AVIST,
+                aktør = Navident.fra("checker"),
+                hendelse = Bestillingshendelse.AVVIST,
+                detaljer = null,
                 bestillingsdigest = digest(),
+                opprettetAt = tidspunkt,
             )
         }
     }

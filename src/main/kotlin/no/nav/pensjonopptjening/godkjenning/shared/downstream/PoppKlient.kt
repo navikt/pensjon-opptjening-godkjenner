@@ -4,16 +4,15 @@ import no.nav.pensjonopptjening.godkjenning.shared.http.QueryString
 import no.nav.pensjonopptjening.godkjenning.shared.http.RelativePath
 import no.nav.pensjonopptjening.godkjenning.shared.http.RequestBody
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.PoppPersonIdValue
+import no.nav.pensjonopptjening.godkjenning.shared.logging.AppLogger
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.web.client.HttpStatusCodeException
-import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.body
 import org.springframework.web.client.toEntity
-import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 class PoppKlient(
@@ -21,21 +20,20 @@ class PoppKlient(
     private val restClient: RestClient,
     private val objectMapper: ObjectMapper,
 ) {
-    fun hentPolInnsyn(mål: Mål, personId: PoppPersonIdValue): JsonNode {
+    private val log = AppLogger(PoppKlient::class)
+
+    fun hentPolInnsyn(mål: Mål, personId: PoppPersonIdValue): JsonKildesvar {
         val headers = HttpHeaders().apply {
             accept = listOf(MediaType.APPLICATION_JSON)
             setBearerAuth(tokenkilde.brukertoken(mål))
         }
-        val body = try {
+        return hentJsonObjekt("POPP", mål.baseUrl, objectMapper, log) {
             restClient.get()
                 .uri(url(mål, "/popp/person/${personId.value}/pol-innsyn"))
                 .headers { it.addAll(headers) }
                 .retrieve()
                 .body<String>()
-        } catch (e: RestClientException) {
-            throw NedstrømsfeilException("Kall mot POPP feilet (${mål.baseUrl})", e)
         }
-        return objectMapper.lesJsonObjekt(body, "POPP")
     }
 
     fun utførSkrivekall(

@@ -18,7 +18,6 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Avstemmingsutfall
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Utførelse
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
-import no.nav.pensjonopptjening.godkjenning.shared.web.Feilsvar
 import no.nav.security.token.support.core.api.Protected
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -57,29 +56,25 @@ class BestillingController(
 
     @GetMapping("/{id}", produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(summary = "Hent bestilling")
-    fun hentBestilling(
-        opphav: Opphav,
-        @PathVariable id: Long,
-    ): ResponseEntity<Any> =
+    fun hentBestilling(opphav: Opphav, @PathVariable id: Long): ResponseEntity<out BestillingSvar> =
         bestillingsoppslag.en(opphav.miljø, id)
-            ?.let { ResponseEntity.ok<Any>(Bestillingsdetalj(bestillingPresenter.tilVisning(it))) }
-            ?: ResponseEntity.status(HttpStatus.NOT_FOUND).body(Feilsvar("Fant ikke bestilling"))
+            ?.let { ResponseEntity.ok(Bestillingsdetalj(bestillingPresenter.tilVisning(it))) }
+            ?: ResponseEntity.status(HttpStatus.NOT_FOUND).body(Bestillingsfeil("Fant ikke bestilling"))
 
     @GetMapping("/pending", produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(operationId = "hentPendingBestillinger", summary = "Hent ventelisten for bestillinger")
-    fun hentVenteliste(opphav: Opphav): ResponseEntity<Bestillingsliste> =
-        ResponseEntity.ok(Bestillingsliste(bestillingsoppslag.venter(opphav.miljø).map(bestillingPresenter::tilVisning)))
+    fun hentVenteliste(opphav: Opphav): ResponseEntity<Bestillingsliste> = ResponseEntity.ok(Bestillingsliste(bestillingsoppslag.venter(opphav.miljø).map(bestillingPresenter::tilVisning)))
 
     @PatchMapping("/{id}/godkjenn")
     @Operation(summary = "Godkjenn bestilling")
-    fun godkjennBestilling(kaller: Kaller, @PathVariable id: Long): ResponseEntity<Any> =
+    fun godkjennBestilling(kaller: Kaller, @PathVariable id: Long): ResponseEntity<out BestillingSvar> =
         svar(godkjenn.utfør(kaller, id)) { (bestilling, godkjentAt) ->
             GodkjentSvar(id.toString(), godkjentAt, bestilling.status.name)
         }
 
     @PatchMapping("/{id}/utfor")
     @Operation(operationId = "utforBestilling", summary = "Utfør godkjent bestilling")
-    fun utførBestilling(kaller: Kaller, @PathVariable id: Long): ResponseEntity<Any> =
+    fun utførBestilling(kaller: Kaller, @PathVariable id: Long): ResponseEntity<out BestillingSvar> =
         svar(utfør.utfør(kaller, id)) { bestilling ->
             val utførelse = bestilling.utførelse
             UtførtSvar(id.toString(), kaller.actor.value, utførelse.status.name, (utførelse as? Utførelse.Feilet)?.feil)
@@ -87,22 +82,14 @@ class BestillingController(
 
     @PatchMapping("/{id}/avstem", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(summary = "Avstem stoppet utførelse")
-    fun avstemBestilling(
-        kaller: Kaller,
-        @PathVariable id: Long,
-        @Valid @RequestBody request: AvstemForespørsel,
-    ): ResponseEntity<Any> =
+    fun avstemBestilling(kaller: Kaller, @PathVariable id: Long, @Valid @RequestBody request: AvstemForespørsel): ResponseEntity<out BestillingSvar> =
         svar(avstemming.avstem(kaller, id, request.utfall, request.begrunnelse)) { bestilling ->
             AvstemtSvar(id.toString(), request.utfall.name, bestilling.utførelse.status.name)
         }
 
     @PatchMapping("/{id}/overstyr")
     @Operation(summary = "Kjør bestilling umiddelbart (hasteoverstyring)")
-    fun overstyrBestilling(
-        kaller: Kaller,
-        @PathVariable id: Long,
-        @Valid @RequestBody request: OverstyrForespørsel,
-    ): ResponseEntity<Any> =
+    fun overstyrBestilling(kaller: Kaller, @PathVariable id: Long, @Valid @RequestBody request: OverstyrForespørsel): ResponseEntity<out BestillingSvar> =
         svar(overstyr.utfør(kaller, id, request.begrunnelse)) { bestilling ->
             val utførelse = bestilling.utførelse
             OverstyrtSvar(id.toString(), utførelse.status.name, (utførelse as? Utførelse.Feilet)?.feil)
@@ -110,21 +97,17 @@ class BestillingController(
 
     @PatchMapping("/{id}/avvis")
     @Operation(summary = "Avvis bestilling")
-    fun avvisBestilling(
-        kaller: Kaller,
-        @PathVariable id: Long,
-        @Valid @RequestBody request: AvvisForespørsel,
-    ): ResponseEntity<Any> =
+    fun avvisBestilling(kaller: Kaller, @PathVariable id: Long, @Valid @RequestBody request: AvvisForespørsel): ResponseEntity<out BestillingSvar> =
         svar(avvis.utfør(kaller, id, request.begrunnelse)) { avvistAt ->
             AvvistSvar(id.toString(), kaller.actor.value, avvistAt, request.begrunnelse)
         }
 
-    private fun <T> svar(resultat: GodkjenningsResultat<T>, okBody: (T) -> Any): ResponseEntity<Any> = when (resultat) {
+    private fun <T, R : BestillingSvar> svar(resultat: GodkjenningsResultat<T>, okBody: (T) -> R): ResponseEntity<out BestillingSvar> = when (resultat) {
         is GodkjenningsResultat.Ok -> ResponseEntity.ok(okBody(resultat.data))
-        is GodkjenningsResultat.IkkeFunnet -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(Feilsvar(resultat.melding))
+        is GodkjenningsResultat.IkkeFunnet -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(Bestillingsfeil(resultat.melding))
         is GodkjenningsResultat.UgyldigTilstand,
         is GodkjenningsResultat.MakerErChecker,
-        is GodkjenningsResultat.Utløpt -> ResponseEntity.status(HttpStatus.CONFLICT).body(Feilsvar(resultat.melding))
+        is GodkjenningsResultat.Utløpt -> ResponseEntity.status(HttpStatus.CONFLICT).body(Bestillingsfeil(resultat.melding))
     }
 }
 

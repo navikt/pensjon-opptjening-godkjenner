@@ -1,6 +1,7 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling
 
 import io.micrometer.core.instrument.MeterRegistry
+import java.time.Clock
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Avstemming
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Avvis
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Bestill
@@ -10,9 +11,8 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.application.Godkjenn
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Overstyr
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.StandardBestillingsutfører
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Utfør
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BeslutningRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.RevisjonsloggRepository
+import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.SkrivekallJson
 import no.nav.pensjonopptjening.godkjenning.bestilling.web.BestillingPresenter
 import no.nav.pensjonopptjening.godkjenning.shared.config.Tidsregler
@@ -22,9 +22,8 @@ import no.nav.pensjonopptjening.godkjenning.shared.downstream.PoppKlient
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations
-import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionOperations
 import tools.jackson.databind.ObjectMapper
-import java.time.Clock
 
 @Configuration(proxyBeanMethods = false)
 class Bestillingskonfigurasjon {
@@ -36,10 +35,7 @@ class Bestillingskonfigurasjon {
         BestillingRepository(jdbc, skrivekallJson)
 
     @Bean
-    fun beslutningRepository(jdbc: NamedParameterJdbcOperations) = BeslutningRepository(jdbc)
-
-    @Bean
-    fun revisjonsloggRepository(jdbc: NamedParameterJdbcOperations) = RevisjonsloggRepository(jdbc)
+    fun bestillingsloggRepository(jdbc: NamedParameterJdbcOperations) = BestillingsloggRepository(jdbc)
 
     @Bean
     fun bestill(
@@ -52,18 +48,18 @@ class Bestillingskonfigurasjon {
     @Bean
     fun godkjenn(
         bestillinger: BestillingRepository,
-        beslutninger: BeslutningRepository,
-        revisjonslogg: RevisjonsloggRepository,
+        bestillingslogg: BestillingsloggRepository,
+        transactionOperations: TransactionOperations,
         clock: Clock,
-    ) = Godkjenn(bestillinger, beslutninger, revisjonslogg, clock)
+    ) = Godkjenn(bestillinger, bestillingslogg, transactionOperations, clock)
 
     @Bean
     fun avvis(
         bestillinger: BestillingRepository,
-        beslutninger: BeslutningRepository,
-        revisjonslogg: RevisjonsloggRepository,
+        bestillingslogg: BestillingsloggRepository,
+        transactionOperations: TransactionOperations,
         clock: Clock,
-    ) = Avvis(bestillinger, beslutninger, revisjonslogg, clock)
+    ) = Avvis(bestillinger, bestillingslogg, transactionOperations, clock)
 
     @Bean
     fun bestillingsoppslag(bestillinger: BestillingRepository) = Bestillingsoppslag(bestillinger)
@@ -78,28 +74,26 @@ class Bestillingskonfigurasjon {
     @Bean
     fun utfør(
         bestillinger: BestillingRepository,
-        beslutninger: BeslutningRepository,
-        revisjonslogg: RevisjonsloggRepository,
+        bestillingslogg: BestillingsloggRepository,
         utfører: Bestillingsutfører,
-        transactionManager: PlatformTransactionManager,
+        transactionOperations: TransactionOperations,
         clock: Clock,
-    ) = Utfør(bestillinger, beslutninger, revisjonslogg, utfører, transactionManager, clock)
+    ) = Utfør(bestillinger, bestillingslogg, utfører, transactionOperations, clock)
 
     @Bean
     fun overstyr(
         bestillinger: BestillingRepository,
-        beslutninger: BeslutningRepository,
-        revisjonslogg: RevisjonsloggRepository,
+        bestillingslogg: BestillingsloggRepository,
         utfører: Bestillingsutfører,
-        transactionManager: PlatformTransactionManager,
+        transactionOperations: TransactionOperations,
         clock: Clock,
-    ) = Overstyr(bestillinger, beslutninger, revisjonslogg, utfører, transactionManager, clock)
+    ) = Overstyr(bestillinger, bestillingslogg, utfører, transactionOperations, clock)
 
     @Bean
     fun avstemming(
         bestillinger: BestillingRepository,
-        revisjonslogg: RevisjonsloggRepository,
-        transactionManager: PlatformTransactionManager,
+        bestillingslogg: BestillingsloggRepository,
+        transactionOperations: TransactionOperations,
         clock: Clock,
-    ) = Avstemming(bestillinger, revisjonslogg, transactionManager, clock)
+    ) = Avstemming(bestillinger, bestillingslogg, transactionOperations, clock)
 }

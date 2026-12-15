@@ -16,7 +16,7 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Avstemmingsutfall
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Ordinær
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Opprettelse
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Revisjonshendelse
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Utførelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.GodkjenningsResultat
 import org.junit.jupiter.api.AfterEach
@@ -50,7 +50,7 @@ class AvstemmingConcurrencyIntegrationTest {
 
     @AfterEach
     fun cleanUp() {
-        jdbc.update("TRUNCATE revisjonslogg, bestilling CASCADE", MapSqlParameterSource())
+        jdbc.update("TRUNCATE bestillingslogg, bestilling CASCADE", MapSqlParameterSource())
     }
 
     @Test
@@ -90,8 +90,8 @@ class AvstemmingConcurrencyIntegrationTest {
         }
         assertEquals(LagretBestilling.Utførelsesstatus.FULLFORT, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.utførelse?.status)
         assertEquals(1, jdbc.queryForObject(
-            "SELECT count(*) FROM revisjonslogg WHERE bestilling_id = :id AND revisjonshendelse = :hendelse",
-            mapOf("id" to id, "hendelse" to Revisjonshendelse.AVSTEMT_UTFORT.name),
+            "SELECT count(*) FROM bestillingslogg WHERE bestilling_id = :id AND hendelse = :hendelse",
+            mapOf("id" to id, "hendelse" to Bestillingshendelse.AVSTEMT_UTFORT.name),
             Int::class.java,
         ))
     }
@@ -119,7 +119,7 @@ class AvstemmingConcurrencyIntegrationTest {
 
         val claimTidspunkt = Instant.now()
         assertEquals(
-            1,
+            true,
             repository.avgrensTilMiljø(Miljø.Q2).claimUtførelse(id, "new-executor", claimTidspunkt, claimTidspunkt.minus(Duration.ofDays(30))),
         )
         val claimed = jdbc.queryForMap(
@@ -137,7 +137,7 @@ class AvstemmingConcurrencyIntegrationTest {
             Instant.now(),
             Instant.now().minus(Duration.ofDays(30)),
         )
-        assertEquals(0, secondClaim)
+        assertEquals(false, secondClaim)
     }
 
     @Test
@@ -168,7 +168,7 @@ class AvstemmingConcurrencyIntegrationTest {
         val tidspunkt = Instant.now()
 
         assertEquals(
-            1,
+            true,
             repository.avgrensTilMiljø(Miljø.Q2).claimUtførelse(id, "executor", tidspunkt, tidspunkt.minus(Duration.ofDays(30))),
         )
         assertEquals(LagretBestilling.Utførelsesstatus.KJORER, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.utførelse?.status)
@@ -180,10 +180,10 @@ class AvstemmingConcurrencyIntegrationTest {
         val tidspunkt = Instant.now()
 
         assertEquals(
-            0,
+            false,
             repository.avgrensTilMiljø(Miljø.Q2).claimUtførelse(id, "executor", tidspunkt, tidspunkt.minus(Duration.ofDays(30))),
         )
-        assertEquals(1, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, "executor", tidspunkt))
+        assertEquals(true, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, "executor", tidspunkt))
 
         val row = jdbc.queryForMap(
             "SELECT bestillingsstatus, utforelsesstatus FROM bestilling WHERE id = :id",
@@ -197,7 +197,7 @@ class AvstemmingConcurrencyIntegrationTest {
     fun `bestilling med aktiv utførelse kan ikke markeres utløpt`() {
         val id = saveKjører(Instant.now().minusSeconds(60), poppKall)
 
-        assertEquals(0, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, "executor", Instant.now()))
+        assertEquals(false, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, "executor", Instant.now()))
         assertEquals(LagretBestilling.Bestillingsstatus.GODKJENT, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.status)
     }
 
@@ -228,8 +228,8 @@ class AvstemmingConcurrencyIntegrationTest {
         val savedId = jdbc.lagreTestbestilling(bestilling)
         jdbc.update(
             """
-                INSERT INTO beslutning (
-                    bestilling_id, besluttet_av, besluttet_at, beslutning, bestillingsdigest
+                INSERT INTO bestillingslogg (
+                    bestilling_id, aktor, opprettet_at, hendelse, bestillingsdigest
                 ) VALUES (
                     :bestillingId, 'checker', :approvedAt, 'GODKJENT', :bestillingsdigest
                 )

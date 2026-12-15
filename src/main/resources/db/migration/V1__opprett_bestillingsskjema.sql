@@ -69,40 +69,23 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TABLE beslutning
-(
-    id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    bestilling_id     BIGINT      NOT NULL REFERENCES bestilling (id),
-    besluttet_av      VARCHAR(20) NOT NULL,
-    besluttet_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    beslutning        VARCHAR(50) NOT NULL,
-    begrunnelse       VARCHAR(1000),
-    bestillingsdigest CHAR(64)    NOT NULL
-);
-
-CREATE INDEX idx_beslutning_bestilling_beslutning_tid ON beslutning (bestilling_id, beslutning, besluttet_at DESC);
-
-CREATE TRIGGER beslutning_kun_tillegg
-    BEFORE UPDATE OR DELETE
-    ON beslutning
-    FOR EACH ROW
-EXECUTE FUNCTION hindre_endring_av_bestillingslogg();
-
-CREATE TABLE revisjonslogg
+CREATE TABLE bestillingslogg
 (
     id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     bestilling_id     BIGINT      NOT NULL REFERENCES bestilling (id),
     aktor             VARCHAR(20) NOT NULL,
-    revisjonshendelse VARCHAR(50) NOT NULL,
+    hendelse          VARCHAR(50) NOT NULL,
     detaljer          TEXT,
     bestillingsdigest CHAR(64)    NOT NULL,
     opprettet_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX idx_revisjonslogg_bestilling_opprettet ON revisjonslogg (bestilling_id, opprettet_at DESC);
+CREATE INDEX idx_bestillingslogg_bestilling_opprettet ON bestillingslogg (bestilling_id, opprettet_at DESC);
 
-CREATE TRIGGER revisjonslogg_kun_tillegg
+CREATE INDEX idx_bestillingslogg_bestilling_hendelse_tid ON bestillingslogg (bestilling_id, hendelse, opprettet_at DESC);
+
+CREATE TRIGGER bestillingslogg_kun_tillegg
     BEFORE UPDATE OR DELETE
-    ON revisjonslogg
+    ON bestillingslogg
     FOR EACH ROW
 EXECUTE FUNCTION hindre_endring_av_bestillingslogg();

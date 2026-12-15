@@ -14,6 +14,7 @@ import no.nav.pensjonopptjening.godkjenning.shared.identitet.PoppPersonIdValue
 import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
 import no.nav.security.token.support.core.api.Protected
 import org.springframework.http.CacheControl
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.PostMapping
@@ -40,10 +41,13 @@ class PolInnsynController(
         return when (val utfall = uttrekk.hent(kaller, forespørsel)) {
             is PolInnsynUtfall.Hentet -> ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(PolInnsynSvar.Hentet(utfall.intensjonId, utfall.popp, utfall.afp))
+                .body(PolInnsynSvar.Hentet(utfall.innsynsloggId, utfall.popp, utfall.afp))
 
-            is PolInnsynUtfall.FødselsnummerAvvikerFraForespørselen -> ResponseEntity.badRequest()
-                .body(PolInnsynSvar.Identitetsmismatch(utfall.intensjonId))
+            PolInnsynUtfall.FødselsnummerAvvikerFraForespørselen -> ResponseEntity.badRequest()
+                .body(PolInnsynSvar.Identitetsmismatch)
+
+            PolInnsynUtfall.Nedstrømsfeil -> ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(PolInnsynSvar.Feil("Nedstrømskall feilet"))
         }
     }
 }
@@ -56,11 +60,11 @@ data class PolInnsynRequest(
 )
 
 sealed interface PolInnsynSvar {
-    val intensjonId: Long
+    data class Hentet(val innsynsloggId: Long, val popp: JsonNode, val afp: JsonNode) : PolInnsynSvar
 
-    data class Hentet(override val intensjonId: Long, val popp: JsonNode, val afp: JsonNode) : PolInnsynSvar
-
-    data class Identitetsmismatch(override val intensjonId: Long) : PolInnsynSvar {
+    data object Identitetsmismatch : PolInnsynSvar {
         val kode = "IDENTITETSMISMATCH"
     }
+
+    data class Feil(val message: String) : PolInnsynSvar
 }

@@ -1,6 +1,9 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.domain
 
+import java.time.Duration
 import java.time.Instant
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Hasteoverstyrt
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Ordinær
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 
@@ -24,32 +27,111 @@ data class LagretBestilling private constructor(
 ) {
     init {
         when (forløp) {
-            is Bestillingsforløp.Ordinær -> when (forløp.beslutning) {
-                Bestillingsforløp.Ordinær.Beslutning.Avvist, Bestillingsforløp.Ordinær.Beslutning.Utløpt ->
+            is Ordinær -> when (forløp.beslutning) {
+                Ordinær.Beslutning.Avvist, Ordinær.Beslutning.Utløpt ->
                     require(utførelse == Utførelse.IkkeStartet) { "${forløp.status} kan ikke ha utførelsesdata" }
 
-                Bestillingsforløp.Ordinær.Beslutning.Venter, Bestillingsforløp.Ordinær.Beslutning.Godkjent -> Unit
+                Ordinær.Beslutning.Venter, Ordinær.Beslutning.Godkjent -> Unit
             }
 
-            is Bestillingsforløp.Hasteoverstyrt -> when (forløp.ettergodkjenning) {
-                Bestillingsforløp.Hasteoverstyrt.Ettergodkjenning.Venter -> Unit
-                Bestillingsforløp.Hasteoverstyrt.Ettergodkjenning.Godkjent, Bestillingsforløp.Hasteoverstyrt.Ettergodkjenning.Avvist ->
+            is Hasteoverstyrt -> when (forløp.ettergodkjenning) {
+                Hasteoverstyrt.Ettergodkjenning.Venter -> Unit
+                Hasteoverstyrt.Ettergodkjenning.Godkjent, Hasteoverstyrt.Ettergodkjenning.Avvist ->
                     require(utførelse is Utførelse.Avsluttet) { "${forløp.status} krever at utførelsen er avsluttet" }
             }
         }
     }
 
     val status: Bestillingsstatus get() = forløp.status
-    val beslutningsstatus: Beslutningsstatus get() = Bestillingstilstandsregler.beslutningsstatus(this)
-    val tilstand: Tilstand get() = Bestillingstilstandsregler.utledTilstand(this)
 
-    fun vurderBeslutning(tidspunkt: Instant): Beslutningsvurdering = Bestillingstilstandsregler.vurderBeslutning(this, tidspunkt)
+    val beslutningsstatus: Beslutningsstatus
+        get() = when (val aktueltForløp = forløp) {
+            is Ordinær -> when (aktueltForløp.beslutning) {
+                Ordinær.Beslutning.Venter -> Beslutningsstatus.VENTER
+                Ordinær.Beslutning.Godkjent -> Beslutningsstatus.GODKJENT
+                Ordinær.Beslutning.Avvist -> Beslutningsstatus.AVVIST
+                Ordinær.Beslutning.Utløpt -> Beslutningsstatus.UTLØPT
+            }
 
-    fun vurderOverstyring(): Overstyringsvurdering = Bestillingstilstandsregler.vurderOverstyring(this)
+            is Hasteoverstyrt -> when (aktueltForløp.ettergodkjenning) {
+                Hasteoverstyrt.Ettergodkjenning.Venter -> Beslutningsstatus.VENTER_PÅ_ETTERGODKJENNING
+                Hasteoverstyrt.Ettergodkjenning.Godkjent -> Beslutningsstatus.ETTERGODKJENT
+                Hasteoverstyrt.Ettergodkjenning.Avvist -> Beslutningsstatus.ETTERGODKJENNING_AVVIST
+            }
+        }
 
-    fun kanAvstemmes(tidspunkt: Instant): Boolean = Bestillingstilstandsregler.kanAvstemmes(this, tidspunkt)
+    val tilstand: Tilstand
+        get() = when (val aktueltForløp = forløp) {
+            is Ordinær -> when (aktueltForløp.beslutning) {
+                Ordinær.Beslutning.Venter -> if (utførelse == Utførelse.IkkeStartet) {
+                    Tilstand.VenterPåGodkjenning
+                } else {
+                    Tilstand.Ugyldig(status, utførelse.status, harOverstyring = false)
+                }
 
-    fun tillatteHandlinger(tidspunkt: Instant): Set<TillattHandling> = Bestillingstilstandsregler.tillatteHandlinger(this, tidspunkt)
+                Ordinær.Beslutning.Godkjent -> when (utførelse) {
+                    Utførelse.IkkeStartet -> Tilstand.KlarForUtførelse
+                    is Utførelse.Kjører -> Tilstand.UtførelsePågår
+                    is Utførelse.Fullført -> Tilstand.Fullført
+                    is Utførelse.Feilet -> Tilstand.Feilet
+                }
+
+                Ordinær.Beslutning.Avvist -> Tilstand.Avvist
+                Ordinær.Beslutning.Utløpt -> Tilstand.Utløpt
+            }
+
+            is Hasteoverstyrt -> when (aktueltForløp.ettergodkjenning) {
+                Hasteoverstyrt.Ettergodkjenning.Venter -> when (utførelse) {
+                    Utførelse.IkkeStartet -> Tilstand.KlarForUtførelse
+                    is Utførelse.Kjører -> Tilstand.UtførelsePågår
+                    is Utførelse.Avsluttet -> Tilstand.VenterPåEttergodkjenning
+                }
+
+                Hasteoverstyrt.Ettergodkjenning.Godkjent -> Tilstand.Ettergodkjent
+                Hasteoverstyrt.Ettergodkjenning.Avvist -> Tilstand.EttergodkjenningAvvist
+            }
+        }
+
+    fun vurderBeslutning(tidspunkt: Instant): Beslutningsvurdering = when (val aktuell = tilstand) {
+        Tilstand.VenterPåGodkjenning -> if (!utløperAt.isAfter(tidspunkt)) {
+            Beslutningsvurdering.Utløpt
+        } else {
+            Beslutningsvurdering.KlarForGodkjenning
+        }
+
+        Tilstand.VenterPåEttergodkjenning -> Beslutningsvurdering.KlarForEttergodkjenning
+        Tilstand.UtførelsePågår -> if (forløp is Hasteoverstyrt) Beslutningsvurdering.UtførelsePågår
+        else Beslutningsvurdering.IkkeKlar(aktuell)
+
+        else -> Beslutningsvurdering.IkkeKlar(aktuell)
+    }
+
+    fun vurderOverstyring(): Overstyringsvurdering = when (val aktuell = tilstand) {
+        Tilstand.VenterPåGodkjenning -> Overstyringsvurdering.Klar
+        Tilstand.KlarForUtførelse -> if (forløp is Hasteoverstyrt) Overstyringsvurdering.Klar
+        else Overstyringsvurdering.IkkeKlar(aktuell)
+
+        else -> Overstyringsvurdering.IkkeKlar(aktuell)
+    }
+
+    fun kanAvstemmes(tidspunkt: Instant): Boolean =
+        utførelse is Utførelse.Kjører && !utførelse.startetAt.isAfter(tidspunkt.minus(AVSTEMMINGSMARGIN))
+
+    fun tillatteHandlinger(tidspunkt: Instant): Set<TillattHandling> {
+        val handlinger = when (tilstand) {
+            Tilstand.VenterPåGodkjenning,
+            Tilstand.VenterPåEttergodkjenning -> setOf(TillattHandling.GODKJENN, TillattHandling.AVVIS)
+
+            Tilstand.KlarForUtførelse -> if (forløp is Ordinær) setOf(TillattHandling.UTFOR) else emptySet()
+            Tilstand.UtførelsePågår -> if (kanAvstemmes(tidspunkt)) setOf(TillattHandling.AVSTEM) else emptySet()
+            else -> emptySet()
+        }
+        return if (vurderOverstyring() == Overstyringsvurdering.Klar) {
+            handlinger + TillattHandling.OVERSTYR
+        } else {
+            handlinger
+        }
+    }
 
     fun erBestiltAv(aktør: Navident): Boolean = opprettelse.bestiller.value.equals(aktør.value, ignoreCase = true)
 
@@ -58,6 +140,12 @@ data class LagretBestilling private constructor(
     fun medUtførelse(utførelse: Utførelse): LagretBestilling = copy(utførelse = utførelse)
 
     companion object {
+        /**
+         * Sikkerhetsmargin over HTTP-klientens tidsavbrudd (5 s connect + 30 s read),
+         * slik at en aktiv kjøring ikke kan avstemmes mens kallet fortsatt pågår.
+         */
+        val AVSTEMMINGSMARGIN: Duration = Duration.ofMinutes(2)
+
         internal fun fraLagret(
             id: Long,
             opphav: Opphav,

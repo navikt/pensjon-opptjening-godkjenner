@@ -32,7 +32,7 @@ class ActorBoundaryCharacterizationTest {
 
     @AfterEach
     fun cleanUp() {
-        jdbc.jdbcOperations.execute("TRUNCATE TABLE innsynslogg, revisjonslogg, bestilling CASCADE")
+        jdbc.jdbcOperations.execute("TRUNCATE TABLE innsynslogg, bestillingslogg, bestilling CASCADE")
     }
 
     @Test
@@ -53,7 +53,7 @@ class ActorBoundaryCharacterizationTest {
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer ${oauth.testtoken(actor)}")
             .POST(HttpRequest.BodyPublishers.ofString(
-                "{\"operasjon\":\"PERSONINNSYN\",\"funksjon\":\"test\",\"subjekt\":{\"type\":\"PERSON\",\"verdi\":\"$FNR\"}}",
+                "{\"funksjon\":\"test\",\"subjekt\":{\"type\":\"FNR\",\"verdi\":\"$FNR\"}}",
             ))
             .build(),
         HttpResponse.BodyHandlers.ofString(),

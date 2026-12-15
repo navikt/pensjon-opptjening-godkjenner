@@ -1,9 +1,15 @@
 package no.nav.pensjonopptjening.godkjenning.innsyn.application
 
+import java.util.UUID
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjekt
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfeilårsak
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfunksjon
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.KorrelasjonsId
+import no.nav.pensjonopptjening.godkjenning.innsyn.persistence.InnsynsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.AfpKlient
+import no.nav.pensjonopptjening.godkjenning.shared.downstream.JsonKildesvar
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.Målkatalog
-import no.nav.pensjonopptjening.godkjenning.shared.downstream.NedstrømsfeilException
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.PoppKlient
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.FnrValue
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.PoppPersonIdValue
@@ -18,14 +24,13 @@ data class PolInnsynForespørsel(
 )
 
 sealed interface PolInnsynUtfall {
-    val intensjonId: Long
-
-    data class Hentet(override val intensjonId: Long, val popp: JsonNode, val afp: JsonNode) : PolInnsynUtfall
-    data class FødselsnummerAvvikerFraForespørselen(override val intensjonId: Long) : PolInnsynUtfall
+    data class Hentet(val innsynsloggId: Long, val popp: JsonNode, val afp: JsonNode) : PolInnsynUtfall
+    data object FødselsnummerAvvikerFraForespørselen : PolInnsynUtfall
+    data object Nedstrømsfeil : PolInnsynUtfall
 }
 
 class PolInnsynUttrekk(
-    private val intensjonsregister: RegistrertIntensjon.Register,
+    private val innsynsloggRepository: InnsynsloggRepository,
     private val målkatalog: Målkatalog,
     private val poppKlient: PoppKlient,
     private val afpKlient: AfpKlient,
@@ -33,29 +38,57 @@ class PolInnsynUttrekk(
     private val log = AppLogger(PolInnsynUttrekk::class)
 
     fun hent(kaller: Kaller, forespørsel: PolInnsynForespørsel): PolInnsynUtfall {
-        val registrert = intensjonsregister.registrer(
-            kaller = kaller,
-            intensjon = Tilgangsintensjon.PolInnsyn(forespørsel.personId, forespørsel.oppgittFnr, forespørsel.begrunnelse),
+        val miljø = kaller.opphav.miljø
+        val mål = målkatalog.forMiljø(miljø)
+
+        val intensjon = innsynsloggRepository.lagreIntensjon(
+            actor = kaller.actor,
+            funksjon = Innsynsfunksjon.POL_INNSYN,
+            subjekt = InnsynsSubjekt.PoppPersonId(forespørsel.personId),
+            begrunnelse = forespørsel.begrunnelse,
+            korrelasjonsId = KorrelasjonsId.fra(UUID.randomUUID().toString()),
+            kilde = kaller.opphav,
         )
-        val mål = målkatalog.forMiljø(registrert.opphav.miljø)
-        val intensjon = registrert.intensjon
 
-        val popp = poppKlient.hentPolInnsyn(mål.popp, intensjon.personId)
+        val popp = when (val svar = poppKlient.hentPolInnsyn(mål.popp, forespørsel.personId)) {
+            is JsonKildesvar.Ok -> svar.json
+            JsonKildesvar.HttpFeil -> return feilet(kaller, intensjon.id, Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL)
+            JsonKildesvar.Utilgjengelig -> return feilet(kaller, intensjon.id, Innsynsfeilårsak.NEDSTROMS_UTILGJENGELIG)
+            JsonKildesvar.UgyldigSvar -> return feilet(kaller, intensjon.id, Innsynsfeilårsak.UGYLDIG_SVAR)
+        }
+
         val poppFnr = popp.tekst("fnr")?.let(FnrValue::fraUtrimmetEllerNull)
-            ?.takeIf { popp.tekst("personId") == intensjon.personId.value }
-            ?: throw NedstrømsfeilException("POPP returnerte ugyldige personopplysninger for POL-innsyn")
+            ?.takeIf { popp.tekst("personId") == forespørsel.personId.value }
+            ?: run {
+                log.warn("POPP returnerte ugyldige personopplysninger for POL-innsyn, miljo=$miljø")
+                return feilet(kaller, intensjon.id, Innsynsfeilårsak.UGYLDIG_SVAR)
+            }
 
-        if (poppFnr != intensjon.fnr) {
-            log.warn("POL-innsyn stoppet før AFP pga. identitetsmismatch, intensjonId=${registrert.id}, miljo=${registrert.opphav.miljø}")
-            return PolInnsynUtfall.FødselsnummerAvvikerFraForespørselen(registrert.id)
+        if (poppFnr != forespørsel.oppgittFnr) {
+            checkNotNull(innsynsloggRepository.markerFeilet(kaller.opphav, kaller.actor, intensjon.id, Innsynsfeilårsak.IDENTITETSAVVIK))
+            log.warn("POL-innsyn stoppet før AFP pga. identitetsmismatch, miljo=$miljø")
+            return PolInnsynUtfall.FødselsnummerAvvikerFraForespørselen
         }
 
-        val afp = afpKlient.hentPolInnsyn(mål.afp, poppFnr)
+        val afp = when (val svar = afpKlient.hentPolInnsyn(mål.afp, poppFnr)) {
+            is JsonKildesvar.Ok -> svar.json
+            JsonKildesvar.HttpFeil -> return feilet(kaller, intensjon.id, Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL)
+            JsonKildesvar.Utilgjengelig -> return feilet(kaller, intensjon.id, Innsynsfeilårsak.NEDSTROMS_UTILGJENGELIG)
+            JsonKildesvar.UgyldigSvar -> return feilet(kaller, intensjon.id, Innsynsfeilårsak.UGYLDIG_SVAR)
+        }
+
         if (afp.tekst("fnr") != poppFnr.value || afp.get("utleveringer")?.isArray != true) {
-            throw NedstrømsfeilException("AFP returnerte ugyldige data for POL-innsyn")
+            log.warn("AFP returnerte ugyldige data for POL-innsyn, miljo=$miljø")
+            return feilet(kaller, intensjon.id, Innsynsfeilårsak.UGYLDIG_SVAR)
         }
 
-        return PolInnsynUtfall.Hentet(registrert.id, popp, afp)
+        val fullført = checkNotNull(innsynsloggRepository.markerFullført(kaller.opphav, kaller.actor, intensjon.id))
+        return PolInnsynUtfall.Hentet(fullført.id, popp, afp)
+    }
+
+    private fun feilet(kaller: Kaller, id: Long, årsak: Innsynsfeilårsak): PolInnsynUtfall.Nedstrømsfeil {
+        checkNotNull(innsynsloggRepository.markerFeilet(kaller.opphav, kaller.actor, id, årsak))
+        return PolInnsynUtfall.Nedstrømsfeil
     }
 
     private fun JsonNode.tekst(felt: String): String? = get(felt)?.takeIf { it.isString }?.asString()

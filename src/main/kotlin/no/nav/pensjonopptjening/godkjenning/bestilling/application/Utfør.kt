@@ -3,27 +3,22 @@ package no.nav.pensjonopptjening.godkjenning.bestilling.application
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Revisjonslogg
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Revisjonshendelse
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BeslutningRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.RevisjonsloggRepository
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.UpdateResult
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.toUpdateResult
+import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
-import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionOperations
 
 class Utfør(
     private val bestillingRepository: BestillingRepository,
-    private val beslutningRepository: BeslutningRepository,
-    private val revisjonsloggRepository: RevisjonsloggRepository,
+    private val bestillingsloggRepository: BestillingsloggRepository,
     private val utfører: Bestillingsutfører,
-    transactionManager: PlatformTransactionManager,
+    transactionOperations: TransactionOperations,
     clock: Clock,
 ) {
-    private val utførelsesløp = Utførelsesløp(revisjonsloggRepository, transactionManager, clock)
+    private val utførelsesløp = Utførelsesløp(bestillingsloggRepository, transactionOperations, clock)
     private val godkjenningensGyldighet = Duration.ofDays(30)
 
     fun utfør(kaller: Kaller, id: Long): GodkjenningsResultat<LagretBestilling> {
@@ -48,22 +43,23 @@ class Utfør(
         }
 
         val godkjenningsfrist = startetAt.minus(godkjenningensGyldighet)
-        val godkjentAt = beslutningRepository.sisteGodkjentTidspunkt(id, bestilling.bestillingsdigest)
+        val godkjentAt = bestillingsloggRepository.sisteGodkjentTidspunkt(id, bestilling.bestillingsdigest)
         if (godkjentAt?.isAfter(godkjenningsfrist) != true) return markerUtløpt(bestillinger, bestilling, aktør, startetAt)
 
-        if (bestillinger.claimUtførelse(id, aktør.value, startetAt, godkjenningsfrist).toUpdateResult() != UpdateResult.Changed) return ikkeKlar()
+        if (!bestillinger.claimUtførelse(id, aktør.value, startetAt, godkjenningsfrist)) return ikkeKlar()
         return GodkjenningsResultat.Ok(Utførelsesløp.Klargjort(bestilling))
     }
 
     private fun ikkeKlar() = GodkjenningsResultat.UgyldigTilstand("Bestilling er ikke klar for utførelse")
 
     private fun markerUtløpt(bestillinger: BestillingRepository.Miljøavgrenset, bestilling: LagretBestilling, aktør: Navident, tidspunkt: Instant): GodkjenningsResultat.Feil {
-        if (bestillinger.markerUtløpt(bestilling.id, aktør.value, tidspunkt).toUpdateResult() != UpdateResult.Changed) return ikkeKlar()
-        revisjonsloggRepository.opprettLogg(
-            Revisjonslogg.Ny(
-                bestillingId = bestilling.id, aktør = aktør, action = Revisjonshendelse.EXPIRED,
-                bestillingsdigest = bestilling.bestillingsdigest, opprettetAt = tidspunkt,
-            ),
+        if (!bestillinger.markerUtløpt(bestilling.id, aktør.value, tidspunkt)) return ikkeKlar()
+        bestillingsloggRepository.opprettLogg(
+            bestillingId = bestilling.id,
+            aktør = aktør,
+            hendelse = Bestillingshendelse.EXPIRED,
+            bestillingsdigest = bestilling.bestillingsdigest,
+            opprettetAt = tidspunkt,
         )
         return GodkjenningsResultat.Utløpt("Godkjenningen er utløpt; bestillingen må bestilles og godkjennes på nytt")
     }

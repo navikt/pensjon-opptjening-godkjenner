@@ -53,7 +53,7 @@ class OverrideConcurrencyIntegrationTest {
 
     @AfterEach
     fun cleanUp() {
-        jdbc.jdbcOperations.execute("TRUNCATE TABLE revisjonslogg, beslutning, bestilling")
+        jdbc.jdbcOperations.execute("TRUNCATE TABLE bestillingslogg, bestilling")
     }
 
     @Test
@@ -82,7 +82,7 @@ class OverrideConcurrencyIntegrationTest {
         val pool = Executors.newFixedThreadPool(2)
         try {
             val futures = (1..2).map { worker ->
-                pool.submit<Int> {
+                pool.submit<Boolean> {
                     assertTrue(start.await(5, TimeUnit.SECONDS))
                     repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker-$worker", "nødkjøring", Instant.now())
                 }
@@ -90,7 +90,7 @@ class OverrideConcurrencyIntegrationTest {
             start.countDown()
             val claims = futures.map { it.get(10, TimeUnit.SECONDS) }
 
-            assertEquals(listOf(0, 1), claims.sorted())
+            assertEquals(listOf(false, true), claims.sorted())
             val claimed = repository.avgrensTilMiljø(Miljø.Q2).findById(id)
             assertNotNull(claimed)
             assertEquals(LagretBestilling.Utførelsesstatus.KJORER, claimed.utførelse.status)
@@ -105,9 +105,8 @@ class OverrideConcurrencyIntegrationTest {
         val id = saveEligible()
         val now = Instant.now()
         val claimedAt = now.minus(Duration.ofMinutes(20))
-        assertEquals(1, repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nød-kjøring", claimedAt))
-        assertEquals(
-            1,
+        assertTrue(repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nød-kjøring", claimedAt))
+        assertTrue(
             repository.avgrensTilMiljø(Miljø.Q2).avstem(
                 id,
                 "checker",
@@ -122,7 +121,7 @@ class OverrideConcurrencyIntegrationTest {
         assertEquals(LagretBestilling.Bestillingsstatus.NY, reset.status)
         assertEquals(LagretBestilling.Utførelsesstatus.IKKE_STARTET, reset.utførelse.status)
         assertEquals("nød-kjøring", assertIs<Hasteoverstyrt>(reset.forløp).overstyring.begrunnelse.value)
-        assertEquals(1, repository.avgrensTilMiljø(Miljø.Q2).claimOverrideExecution(id, "maker", Instant.now()))
+        assertTrue(repository.avgrensTilMiljø(Miljø.Q2).claimOverrideExecution(id, "maker", Instant.now()))
         val nyttForsøk = assertNotNull(repository.avgrensTilMiljø(Miljø.Q2).findById(id))
         assertEquals("nød-kjøring", assertIs<Hasteoverstyrt>(nyttForsøk.forløp).overstyring.begrunnelse.value)
     }
@@ -130,9 +129,9 @@ class OverrideConcurrencyIntegrationTest {
     @Test
     fun `nytt overstyringsforsøk med lagret KJORER får ikke utførelsesrett`() {
         val id = saveEligible()
-        assertEquals(1, repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nødkjøring", Instant.now()))
+        assertTrue(repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nødkjøring", Instant.now()))
 
-        assertEquals(0, repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nytt forsøk", Instant.now()))
+        assertFalse(repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nytt forsøk", Instant.now()))
         val claimed = repository.avgrensTilMiljø(Miljø.Q2).findById(id)
         assertNotNull(claimed)
         assertEquals(LagretBestilling.Utførelsesstatus.KJORER, claimed.utførelse.status)
@@ -142,10 +141,10 @@ class OverrideConcurrencyIntegrationTest {
     @Test
     fun `utførelsesresultat kan bare lagres når utførelsen har status KJORER`() {
         val id = saveEligible()
-        assertEquals(0, repository.avgrensTilMiljø(Miljø.Q2).endreUtførelsesstatus(id, LagretBestilling.Utførelsesstatus.FULLFORT, Instant.now(), 200))
-        assertEquals(1, repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nødkjøring", Instant.now()))
-        assertEquals(1, repository.avgrensTilMiljø(Miljø.Q2).endreUtførelsesstatus(id, LagretBestilling.Utførelsesstatus.FULLFORT, Instant.now(), 200))
-        assertEquals(0, repository.avgrensTilMiljø(Miljø.Q2).endreUtførelsesstatus(id, LagretBestilling.Utførelsesstatus.FEILET, Instant.now(), 500, "skal ikke overskrive"))
+        assertFalse(repository.avgrensTilMiljø(Miljø.Q2).endreUtførelsesstatus(id, LagretBestilling.Utførelsesstatus.FULLFORT, Instant.now(), 200))
+        assertTrue(repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nødkjøring", Instant.now()))
+        assertTrue(repository.avgrensTilMiljø(Miljø.Q2).endreUtførelsesstatus(id, LagretBestilling.Utførelsesstatus.FULLFORT, Instant.now(), 200))
+        assertFalse(repository.avgrensTilMiljø(Miljø.Q2).endreUtførelsesstatus(id, LagretBestilling.Utførelsesstatus.FEILET, Instant.now(), 500, "skal ikke overskrive"))
         assertEquals(LagretBestilling.Utførelsesstatus.FULLFORT, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.utførelse?.status)
     }
 
@@ -153,13 +152,13 @@ class OverrideConcurrencyIntegrationTest {
     fun `utførelsesresultat fra Q1 endrer ikke en kjørende bestilling i Q2`() {
         val id = saveEligible()
         val q2 = repository.avgrensTilMiljø(Miljø.Q2)
-        assertEquals(1, q2.markerOverride(id, "maker", "nødkjøring", Instant.now()))
+        assertTrue(q2.markerOverride(id, "maker", "nødkjøring", Instant.now()))
         val før = assertNotNull(q2.findById(id))
 
-        val oppdaterte = repository.avgrensTilMiljø(Miljø.Q1)
+        val oppdatert = repository.avgrensTilMiljø(Miljø.Q1)
             .endreUtførelsesstatus(id, LagretBestilling.Utførelsesstatus.FULLFORT, Instant.now(), 200)
 
-        assertEquals(0, oppdaterte)
+        assertFalse(oppdatert)
         assertEquals(før, q2.findById(id))
     }
 
@@ -168,7 +167,7 @@ class OverrideConcurrencyIntegrationTest {
         val id = saveEligible()
         val bestillinger = repository.avgrensTilMiljø(Miljø.Q2)
         val førOverstyring = assertNotNull(bestillinger.findById(id))
-        assertEquals(1, bestillinger.markerOverride(id, "maker", "nødkjøring", Instant.now()))
+        assertTrue(bestillinger.markerOverride(id, "maker", "nødkjøring", Instant.now()))
 
         assertFalse(bestillinger.endreStatusHvisUendret(førOverstyring, LagretBestilling.Bestillingsstatus.GODKJENT, "checker", Instant.now()))
         assertFalse(bestillinger.endreStatusHvisUendret(førOverstyring, LagretBestilling.Bestillingsstatus.AVIST, "checker", Instant.now()))
@@ -176,7 +175,7 @@ class OverrideConcurrencyIntegrationTest {
         assertNotNull(afterClaim)
         assertEquals(LagretBestilling.Bestillingsstatus.NY, afterClaim.status)
         assertEquals(LagretBestilling.Utførelsesstatus.KJORER, afterClaim.utførelse.status)
-        assertEquals(0, repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "konkurrerende", Instant.now()))
+        assertFalse(repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "konkurrerende", Instant.now()))
         assertTrue(godkjenn.utfør(testkaller("checker"), id) is GodkjenningsResultat.UgyldigTilstand)
         assertTrue(avvis.utfør(testkaller("checker"), id, "avviser ikke under utførelse") is GodkjenningsResultat.UgyldigTilstand)
         assertEquals(LagretBestilling.Bestillingsstatus.NY, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.status)
@@ -185,11 +184,10 @@ class OverrideConcurrencyIntegrationTest {
     @Test
     fun `feil ved lagring av utfallet lar utførelsen stå som KJORER`() {
         val id = saveEligible()
-        assertEquals(1, repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nødkjøring", Instant.now()))
+        assertTrue(repository.avgrensTilMiljø(Miljø.Q2).markerOverride(id, "maker", "nødkjøring", Instant.now()))
 
         // Unknown id cannot consume claim; original row remains durable KJORER.
-        assertEquals(
-            0,
+        assertFalse(
             repository.avgrensTilMiljø(Miljø.Q2).endreUtførelsesstatus(999_999L, LagretBestilling.Utførelsesstatus.FULLFORT, Instant.now(), 200),
         )
         assertEquals(LagretBestilling.Utførelsesstatus.KJORER, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.utførelse?.status)
@@ -202,13 +200,11 @@ class OverrideConcurrencyIntegrationTest {
             "UPDATE bestilling SET skrivekall_json = CAST(:skrivekallJson AS JSON) WHERE id = :id",
             MapSqlParameterSource(mapOf("id" to id, "skrivekallJson" to """{"target":"POPP","method":"PUT","path":"/behandling/43/gjenoppta"}""")),
         )
-        val beforeDecisions = jdbc.queryForObject("SELECT count(*) FROM beslutning WHERE bestilling_id = :id", mapOf("id" to id), Int::class.java)
-        val beforeLogs = jdbc.queryForObject("SELECT count(*) FROM revisjonslogg WHERE bestilling_id = :id", mapOf("id" to id), Int::class.java)
+        val beforeLogs = jdbc.queryForObject("SELECT count(*) FROM bestillingslogg WHERE bestilling_id = :id", mapOf("id" to id), Int::class.java)
 
         assertTrue(avvis.utfør(testkaller("checker"), id, "grunn") is GodkjenningsResultat.UgyldigTilstand)
         assertEquals(LagretBestilling.Bestillingsstatus.NY, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.status)
-        assertEquals(beforeDecisions, jdbc.queryForObject("SELECT count(*) FROM beslutning WHERE bestilling_id = :id", mapOf("id" to id), Int::class.java))
-        assertEquals(beforeLogs, jdbc.queryForObject("SELECT count(*) FROM revisjonslogg WHERE bestilling_id = :id", mapOf("id" to id), Int::class.java))
+        assertEquals(beforeLogs, jdbc.queryForObject("SELECT count(*) FROM bestillingslogg WHERE bestilling_id = :id", mapOf("id" to id), Int::class.java))
     }
 
     private fun saveEligible(): Long {

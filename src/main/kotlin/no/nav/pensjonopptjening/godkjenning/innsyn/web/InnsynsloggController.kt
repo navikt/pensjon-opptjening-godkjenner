@@ -1,7 +1,5 @@
 package no.nav.pensjonopptjening.godkjenning.innsyn.web
 
-import com.fasterxml.jackson.annotation.JsonSubTypes
-import com.fasterxml.jackson.annotation.JsonTypeInfo
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
@@ -10,15 +8,14 @@ import java.time.Instant
 import java.util.UUID
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjekt
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjektType
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfeilårsak
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfunksjon
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynshendelse
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynslogg
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsressurs
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsstatus
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsutfall
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.KorrelasjonsId
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Personreferanse
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.RessursId
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Ressurstype
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Uttrekksomfang
 import no.nav.pensjonopptjening.godkjenning.innsyn.persistence.InnsynsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.FnrValue
@@ -28,6 +25,8 @@ import no.nav.security.token.support.core.api.Protected
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -46,18 +45,57 @@ class InnsynsloggController(
         kaller: Kaller,
         @Valid @RequestBody request: RegistrerInnsynRequest,
         @RequestHeader(name = "Nav-Call-Id", required = false) råNavCallId: String?,
-    ): ResponseEntity<InnsynsloggRegistrert> {
-        val korrelasjonsId = NavCallId.fraHeader(råNavCallId)?.tilKorrelasjonsId()
-            ?: KorrelasjonsId.fra(UUID.randomUUID().toString())
-        val logg = repository.lagre(
-            Innsynslogg.Ny(
-                actor = kaller.actor,
-                hendelse = request.tilHendelse(),
-                korrelasjonsId = korrelasjonsId,
-            ),
-            kaller.opphav,
+    ): ResponseEntity<InnsynSvar.Registrert> {
+        val korrelasjonsId = NavCallId.fraHeader(råNavCallId)?.tilKorrelasjonsId() ?: KorrelasjonsId.fra(UUID.randomUUID().toString())
+        val logg = repository.lagreIntensjon(
+            actor = kaller.actor,
+            funksjon = Innsynsfunksjon.fra(request.funksjon),
+            subjekt = request.subjekt?.tilDomene(),
+            begrunnelse = request.begrunnelse?.trim()?.takeIf(String::isNotEmpty)?.let(Begrunnelse::fra),
+            korrelasjonsId = korrelasjonsId,
+            kilde = kaller.opphav,
         )
-        return ResponseEntity.status(HttpStatus.CREATED).body(InnsynsloggRegistrert(logg.toDto()))
+        return ResponseEntity.status(HttpStatus.CREATED).body(InnsynSvar.Registrert(logg.toDto()))
+    }
+
+    @PatchMapping("/{id}")
+    fun avslutt(
+        kaller: Kaller,
+        @PathVariable id: Long,
+        @Valid @RequestBody request: AvsluttInnsynRequest,
+    ): ResponseEntity<out InnsynSvar> {
+        val årsak = when (request.status) {
+            AvsluttetInnsynsstatus.FULLFORT -> {
+                require(request.feilarsak == null) { "FULLFORT kan ikke ha feilarsak" }
+                null
+            }
+
+            AvsluttetInnsynsstatus.FEILET -> requireNotNull(request.feilarsak) { "FEILET krever feilarsak" }
+        }
+
+        val eksisterende = repository.finnVedId(kaller.opphav.miljø, id)
+            ?: return ResponseEntity.status(HttpStatus.NOT_FOUND).body(InnsynSvar.Feil("Innsynslogg ikke funnet"))
+        if (!eksisterende.actor.value.equals(kaller.actor.value, ignoreCase = true) || eksisterende.opphav != kaller.opphav) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(InnsynSvar.Feil("Bare aktøren som opprettet innsynet kan avslutte det"))
+        }
+        if (eksisterende.utfall != Innsynsutfall.Intensjon) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(InnsynSvar.Feil("Innsynsloggen er allerede avsluttet"))
+        }
+
+        val oppdatert = if (årsak == null) {
+            repository.markerFullført(kaller.opphav, kaller.actor, id)
+        } else {
+            repository.markerFeilet(kaller.opphav, kaller.actor, id, årsak)
+        } ?: return ResponseEntity.status(HttpStatus.CONFLICT).body(InnsynSvar.Feil("Innsynsloggen er allerede avsluttet"))
+
+        return ResponseEntity.ok(InnsynSvar.Detalj(oppdatert.toDto()))
+    }
+
+    @GetMapping("/{id}")
+    fun hent(kaller: Kaller, @PathVariable id: Long): ResponseEntity<out InnsynSvar> {
+        val logg = repository.finnVedId(kaller.opphav.miljø, id)
+            ?: return ResponseEntity.status(HttpStatus.NOT_FOUND).body(InnsynSvar.Feil("Innsynslogg ikke funnet"))
+        return ResponseEntity.ok(InnsynSvar.Detalj(logg.toDto()))
     }
 
     @GetMapping
@@ -68,44 +106,68 @@ class InnsynsloggController(
         @RequestParam(required = false) actor: String?,
         @RequestParam(required = false) subjekt: String?,
         @RequestParam(required = false) subjektType: String?,
+        @RequestParam(required = false) status: String?,
         @RequestParam(defaultValue = "100") limit: Int,
     ): ResponseEntity<InnsynsloggListe> {
-        require(til.isAfter(fra) && Duration.between(fra, til) <= Duration.ofDays(366) && limit in 1..1000) {
-            "Ugyldig rapportintervall eller grense"
-        }
+        require(til.isAfter(fra) && Duration.between(fra, til) <= Duration.ofDays(366) && limit in 1..1000) { "Ugyldig rapportintervall eller grense" }
         val valgtSubjektType = subjektType?.let { navn ->
             requireNotNull(InnsynsSubjektType.fraNavnEllerNull(navn)) { "Ugyldig subjekt-type" }
         }
-        val logger = repository.finn(kaller.opphav.miljø, fra, til, actor?.trim(), subjekt?.trim(), valgtSubjektType, limit)
+        val valgtStatus = status?.let { navn ->
+            requireNotNull(Innsynsstatus.fraNavnEllerNull(navn)) { "Ugyldig innsynsstatus" }
+        }
+
+        val logger = repository.finn(
+            kaller.opphav.miljø,
+            fra,
+            til,
+            actor?.trim(),
+            subjekt?.trim(),
+            valgtSubjektType,
+            valgtStatus,
+            limit,
+        )
         return ResponseEntity.ok(InnsynsloggListe(logger.map { it.toDto() }))
     }
 
-    private fun Innsynslogg.toDto() = InnsynsloggDto(
-        id = id.toString(),
-        actor = actor.value,
-        operasjon = hendelse.operasjon.name,
-        funksjon = hendelse.funksjon.value,
-        subjekt = hendelse.subjekt?.toDto(),
-        begrunnelse = hendelse.begrunnelse?.value,
-        korrelasjonsId = korrelasjonsId.value,
-        registrertAt = registrertAt,
-    )
-
-    private fun InnsynsSubjekt.toDto() = when (this) {
-        is InnsynsSubjekt.Person -> InnsynsSubjektDto(InnsynsSubjektType.PERSON.name, ident.value)
-        is InnsynsSubjekt.Ressurs -> ressurs.toDto()
-        InnsynsSubjekt.IkkePersonbundet -> InnsynsSubjektDto(InnsynsSubjektType.IKKE_PERSONBUNDET.name, null)
+    private fun Innsynslogg.toDto(): InnsynsloggDto {
+        val (avsluttetAt, feilårsak) = when (val u = utfall) {
+            Innsynsutfall.Intensjon -> null to null
+            is Innsynsutfall.Fullført -> u.avsluttetAt to null
+            is Innsynsutfall.Feilet -> u.avsluttetAt to u.årsak.name
+        }
+        return InnsynsloggDto(
+            id = id.toString(),
+            actor = actor.value,
+            funksjon = funksjon.value,
+            status = utfall.status.name,
+            subjekt = subjekt?.toDto(),
+            begrunnelse = begrunnelse?.value,
+            feilarsak = feilårsak,
+            korrelasjonsId = korrelasjonsId.value,
+            registrertAt = registrertAt,
+            avsluttetAt = avsluttetAt,
+        )
     }
 
-    private fun Innsynsressurs.toDto() = when (this) {
-        is Innsynsressurs.Person -> InnsynsSubjektDto(InnsynsSubjektType.PERSON.name, ident.value)
-        is Innsynsressurs.Behandling -> InnsynsSubjektDto(InnsynsSubjektType.BEHANDLING.name, id.value)
-        is Innsynsressurs.Teknisk -> InnsynsSubjektDto(InnsynsSubjektType.TEKNISK.name, id.value, type.value)
+    private fun InnsynsSubjekt.toDto() = when (this) {
+        is InnsynsSubjekt.Fnr -> InnsynsSubjektDto(InnsynsSubjektType.FNR.name, ident.value)
+        is InnsynsSubjekt.PoppPersonId -> InnsynsSubjektDto(InnsynsSubjektType.PERSON_ID.name, id.value)
+        is InnsynsSubjekt.Behandling -> InnsynsSubjektDto(InnsynsSubjektType.BEHANDLING.name, id.value)
+        is InnsynsSubjekt.Ressurs -> InnsynsSubjektDto(InnsynsSubjektType.RESSURS.name, id.value, type.value)
     }
 }
 
-data class InnsynsloggRegistrert(val innsynslogg: InnsynsloggDto) {
-    val type = "INNSYNSLOGG_REGISTRERT"
+sealed interface InnsynSvar {
+    data class Registrert(val innsynslogg: InnsynsloggDto) : InnsynSvar {
+        val type = "INNSYNSLOGG_REGISTRERT"
+    }
+
+    data class Detalj(val innsynslogg: InnsynsloggDto) : InnsynSvar {
+        val type = "INNSYNSLOGG"
+    }
+
+    data class Feil(val message: String) : InnsynSvar
 }
 
 data class InnsynsloggListe(val innsynslogger: List<InnsynsloggDto>) {
@@ -115,110 +177,65 @@ data class InnsynsloggListe(val innsynslogger: List<InnsynsloggDto>) {
 data class InnsynsloggDto(
     val id: String,
     val actor: String,
-    val operasjon: String,
     val funksjon: String,
+    val status: String,
     val subjekt: InnsynsSubjektDto?,
     val begrunnelse: String?,
+    val feilarsak: String?,
     val korrelasjonsId: String,
     val registrertAt: Instant,
+    val avsluttetAt: Instant?,
 )
 
 data class InnsynsSubjektDto(
     val type: String,
-    val verdi: String?,
+    val verdi: String,
     val ressurstype: String? = null,
 )
 
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "operasjon")
-@JsonSubTypes(
-    JsonSubTypes.Type(RegistrerInnsynRequest.Personinnsyn::class, name = "PERSONINNSYN"),
-    JsonSubTypes.Type(RegistrerInnsynRequest.Datauttrekk::class, name = "DATAUTTREKK"),
-    JsonSubTypes.Type(RegistrerInnsynRequest.AdministrativLesing::class, name = "ADMINISTRATIV_LESING"),
+data class RegistrerInnsynRequest(
+    @field:NotBlank @field:Size(max = 100) val funksjon: String,
+    @field:Valid val subjekt: InnsynsSubjektRequest? = null,
+    @field:Size(max = 1000) val begrunnelse: String? = null,
 )
-sealed interface RegistrerInnsynRequest {
-    @get:NotBlank
-    @get:Size(max = 100)
-    val funksjon: String
 
-    @get:Size(max = 1000)
-    val begrunnelse: String?
-
-    data class Personinnsyn(
-        override val funksjon: String,
-        val subjekt: InnsynsSubjektRequest? = null,
-        override val begrunnelse: String? = null,
-    ) : RegistrerInnsynRequest
-
-    data class Datauttrekk(
-        override val funksjon: String,
-        val subjekt: InnsynsSubjektRequest? = null,
-        override val begrunnelse: String? = null,
-    ) : RegistrerInnsynRequest
-
-    data class AdministrativLesing(
-        override val funksjon: String,
-        val subjekt: InnsynsSubjektRequest? = null,
-        override val begrunnelse: String? = null,
-    ) : RegistrerInnsynRequest
-
-    fun tilHendelse(): Innsynshendelse {
-        val typedFunksjon = Innsynsfunksjon.fra(funksjon)
-        val typedBegrunnelse = begrunnelse?.trim()?.takeIf(String::isNotEmpty)?.let(Begrunnelse::fra)
-        return when (this) {
-            is Personinnsyn -> {
-                val person = requireNotNull(subjekt) { "PERSONINNSYN krever person-subjekt" }.tilPersonreferanse()
-                Innsynshendelse.Personinnsyn(typedFunksjon, person, typedBegrunnelse)
-            }
-
-            is Datauttrekk -> Innsynshendelse.Datauttrekk(
-                typedFunksjon,
-                subjekt?.tilUttrekksomfang() ?: Uttrekksomfang.IkkePersonbundet,
-                typedBegrunnelse,
-            )
-
-            is AdministrativLesing -> Innsynshendelse.AdministrativLesing(
-                typedFunksjon,
-                subjekt?.tilRessurs(),
-                typedBegrunnelse,
-            )
-        }
-    }
-
-    private fun InnsynsSubjektRequest.tilUttrekksomfang(): Uttrekksomfang = when (type) {
-        InnsynsSubjektType.PERSON -> Uttrekksomfang.Person(FnrValue.fra(krevVerdi()))
-        InnsynsSubjektType.BEHANDLING, InnsynsSubjektType.TEKNISK -> Uttrekksomfang.Ressurs(tilRessurs())
-        InnsynsSubjektType.IKKE_PERSONBUNDET -> {
-            require(verdi == null) { "IKKE_PERSONBUNDET kan ikke ha verdi" }
-            Uttrekksomfang.IkkePersonbundet
-        }
-    }
-
-    private fun InnsynsSubjektRequest.tilRessurs(): Innsynsressurs = when (type) {
-        InnsynsSubjektType.PERSON -> Innsynsressurs.Person(FnrValue.fra(krevVerdi()))
-        InnsynsSubjektType.BEHANDLING -> Innsynsressurs.Behandling(RessursId.fra(krevVerdi()))
-        InnsynsSubjektType.TEKNISK -> Innsynsressurs.Teknisk(
-            Ressurstype.fra(requireNotNull(ressurstype) { "TEKNISK krever ressurstype" }),
-            RessursId.fra(krevVerdi()),
-        )
-        InnsynsSubjektType.IKKE_PERSONBUNDET -> throw IllegalArgumentException("IKKE_PERSONBUNDET er ikke en ressurs")
-    }
-
-    private fun InnsynsSubjektRequest.tilPersonreferanse(): Personreferanse = when (type) {
-        InnsynsSubjektType.PERSON -> Personreferanse.Fnr(FnrValue.fra(krevVerdi()))
-        InnsynsSubjektType.TEKNISK -> {
-            require(ressurstype?.trim() == Ressurstype.PERSON_ID.value) { "PERSONINNSYN støtter bare TEKNISK/PERSON_ID" }
-            Personreferanse.PoppPersonId(PoppPersonIdValue.fra(krevVerdi()))
-        }
-        InnsynsSubjektType.BEHANDLING, InnsynsSubjektType.IKKE_PERSONBUNDET ->
-            throw IllegalArgumentException("PERSONINNSYN krever PERSON eller TEKNISK/PERSON_ID")
-    }
-
-    private fun InnsynsSubjektRequest.krevVerdi(): String =
-        requireNotNull(verdi?.trim()?.takeIf(String::isNotEmpty)) { "Subjekt krever verdi" }
+enum class AvsluttetInnsynsstatus {
+    FULLFORT,
+    FEILET,
 }
+
+data class AvsluttInnsynRequest(
+    val status: AvsluttetInnsynsstatus,
+    val feilarsak: Innsynsfeilårsak? = null,
+)
 
 data class InnsynsSubjektRequest(
     val type: InnsynsSubjektType,
     @field:Size(max = 100) val verdi: String? = null,
     @field:Size(max = 100) val ressurstype: String? = null,
-)
+) {
+    fun tilDomene(): InnsynsSubjekt {
+        val trimmetVerdi = requireNotNull(verdi?.trim()?.takeIf(String::isNotEmpty)) { "Subjekt krever verdi" }
+        return when (type) {
+            InnsynsSubjektType.FNR -> {
+                require(ressurstype == null) { "FNR kan ikke ha ressurstype" }
+                InnsynsSubjekt.Fnr(FnrValue.fra(trimmetVerdi))
+            }
+
+            InnsynsSubjektType.PERSON_ID -> {
+                require(ressurstype == null) { "PERSON_ID kan ikke ha ressurstype" }
+                InnsynsSubjekt.PoppPersonId(PoppPersonIdValue.fra(trimmetVerdi))
+            }
+
+            InnsynsSubjektType.BEHANDLING -> {
+                require(ressurstype == null) { "BEHANDLING kan ikke ha ressurstype" }
+                InnsynsSubjekt.Behandling(RessursId.fra(trimmetVerdi))
+            }
+
+            InnsynsSubjektType.RESSURS -> {
+                val trimmetType = requireNotNull(ressurstype?.trim()?.takeIf(String::isNotEmpty)) { "RESSURS krever ressurstype" }
+                InnsynsSubjekt.Ressurs(Ressurstype.fra(trimmetType), RessursId.fra(trimmetVerdi))
+            }
+        }
+    }
+}

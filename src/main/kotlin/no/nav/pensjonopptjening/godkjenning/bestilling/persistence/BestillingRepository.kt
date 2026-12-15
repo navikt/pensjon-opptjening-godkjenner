@@ -11,7 +11,6 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Overstyring
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Utførelse
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations
-import org.springframework.transaction.annotation.Transactional
 import java.sql.ResultSet
 import java.time.Instant
 import no.nav.pensjonopptjening.godkjenning.shared.time.tilDatabaseTid
@@ -23,7 +22,6 @@ import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 import java.util.UUID
 
 /** Holder alle oppslag og endringer av bestillinger strengt adskilt mellom miljøer via [avgrensTilMiljø]. */
-@Transactional
 class BestillingRepository(
     private val jdbc: NamedParameterJdbcOperations,
     private val skrivekallJson: SkrivekallJson,
@@ -133,24 +131,28 @@ class BestillingRepository(
             return requireNotNull(lagret)
         }
 
-        fun markerOverride(id: Long, actor: String, reason: String, tidspunkt: Instant): Int = jdbc.update(
-            """UPDATE bestilling SET overstyrt_av=:actor, overstyrt_at=:at, overstyringsbegrunnelse=:reason,
-               utforelsesstatus='KJORER', utfort_av=:actor, utforelse_startet_at=:at,
-               endret_av=:actor, endret_at=:at
-               WHERE id=:id AND miljo = :miljo AND bestillingsstatus='NY' AND utforelsesstatus='IKKE_STARTET'
-                 AND overstyrt_at IS NULL""",
-            MapSqlParameterSource(mapOf("miljo" to miljø.name, "id" to id, "actor" to actor, "at" to tidspunkt.tilDatabaseTid(), "reason" to reason.take(1000))),
+        fun markerOverride(id: Long, actor: String, reason: String, tidspunkt: Instant): Boolean = énRadEndret(
+            jdbc.update(
+                """UPDATE bestilling SET overstyrt_av=:actor, overstyrt_at=:at, overstyringsbegrunnelse=:reason,
+                   utforelsesstatus='KJORER', utfort_av=:actor, utforelse_startet_at=:at,
+                   endret_av=:actor, endret_at=:at
+                   WHERE id=:id AND miljo = :miljo AND bestillingsstatus='NY' AND utforelsesstatus='IKKE_STARTET'
+                     AND overstyrt_at IS NULL""",
+                MapSqlParameterSource(mapOf("miljo" to miljø.name, "id" to id, "actor" to actor, "at" to tidspunkt.tilDatabaseTid(), "reason" to reason.take(1000))),
+            ),
         )
 
-        fun claimOverrideExecution(id: Long, actor: String, tidspunkt: Instant): Int = jdbc.update(
-            """UPDATE bestilling SET utforelsesstatus='KJORER', utfort_av=:actor, utforelse_startet_at=:at,
-               endret_av=:actor, endret_at=:at
-               WHERE id=:id AND miljo = :miljo AND bestillingsstatus='NY' AND utforelsesstatus='IKKE_STARTET'
-                 AND overstyrt_av IS NOT NULL AND overstyrt_at IS NOT NULL AND overstyringsbegrunnelse IS NOT NULL""",
-            MapSqlParameterSource(mapOf("miljo" to miljø.name, "id" to id, "actor" to actor, "at" to tidspunkt.tilDatabaseTid())),
+        fun claimOverrideExecution(id: Long, actor: String, tidspunkt: Instant): Boolean = énRadEndret(
+            jdbc.update(
+                """UPDATE bestilling SET utforelsesstatus='KJORER', utfort_av=:actor, utforelse_startet_at=:at,
+                   endret_av=:actor, endret_at=:at
+                   WHERE id=:id AND miljo = :miljo AND bestillingsstatus='NY' AND utforelsesstatus='IKKE_STARTET'
+                     AND overstyrt_av IS NOT NULL AND overstyrt_at IS NOT NULL AND overstyringsbegrunnelse IS NOT NULL""",
+                MapSqlParameterSource(mapOf("miljo" to miljø.name, "id" to id, "actor" to actor, "at" to tidspunkt.tilDatabaseTid())),
+            ),
         )
 
-        fun endreStatusHvisUendret(bestilling: LagretBestilling, status: Bestillingsstatus, actor: String, tidspunkt: Instant): Boolean =
+        fun endreStatusHvisUendret(bestilling: LagretBestilling, status: Bestillingsstatus, actor: String, tidspunkt: Instant): Boolean = énRadEndret(
             jdbc.update(
                 """
                     UPDATE bestilling SET bestillingsstatus = :status, endret_av = :actor, endret_at = :tidspunkt
@@ -169,20 +171,23 @@ class BestillingRepository(
                     addValue("forrigeUtførelsesstatus", bestilling.utførelse.status.name)
                     addValue("haddeOverstyring", bestilling.forløp is Bestillingsforløp.Hasteoverstyrt)
                 },
-            ) == 1
+            ),
+        )
 
-        fun markerUtløpt(id: Long, actor: String, tidspunkt: Instant): Int = jdbc.update(
-            """
-                UPDATE bestilling
-                SET bestillingsstatus = 'UTLOPT', endret_av = :actor, endret_at = :tidspunkt
-                WHERE id = :id AND miljo = :miljo
-                  AND bestillingsstatus = 'GODKJENT'
-                  AND utforelsesstatus = 'IKKE_STARTET'
-                  AND overstyrt_at IS NULL
-            """.trimIndent(),
-            MapSqlParameterSource(mapOf(
-                "miljo" to miljø.name, "id" to id, "actor" to actor, "tidspunkt" to tidspunkt.tilDatabaseTid(),
-            )),
+        fun markerUtløpt(id: Long, actor: String, tidspunkt: Instant): Boolean = énRadEndret(
+            jdbc.update(
+                """
+                    UPDATE bestilling
+                    SET bestillingsstatus = 'UTLOPT', endret_av = :actor, endret_at = :tidspunkt
+                    WHERE id = :id AND miljo = :miljo
+                      AND bestillingsstatus = 'GODKJENT'
+                      AND utforelsesstatus = 'IKKE_STARTET'
+                      AND overstyrt_at IS NULL
+                """.trimIndent(),
+                MapSqlParameterSource(mapOf(
+                    "miljo" to miljø.name, "id" to id, "actor" to actor, "tidspunkt" to tidspunkt.tilDatabaseTid(),
+                )),
+            ),
         )
 
         fun claimUtførelse(
@@ -190,30 +195,32 @@ class BestillingRepository(
             actor: String,
             tidspunkt: Instant,
             godkjenningsfrist: Instant,
-        ): Int = jdbc.update(
-            """
-                UPDATE bestilling b
-                SET utforelsesstatus = 'KJORER', utfort_av = :actor,
-                    utforelse_startet_at = :tidspunkt, endret_av = :actor, endret_at = :tidspunkt
-                WHERE b.id = :id AND b.miljo = :miljo
-                  AND b.bestillingsstatus = 'GODKJENT'
-                  AND b.utforelsesstatus = 'IKKE_STARTET'
-                  AND b.overstyrt_at IS NULL
-                  AND EXISTS (
-                      SELECT 1
-                      FROM beslutning bl
-                      WHERE bl.bestilling_id = b.id
-                        AND bl.beslutning = 'GODKJENT'
-                        AND bl.bestillingsdigest = b.bestillingsdigest
-                        AND bl.besluttet_at > :godkjenningsfrist
-                  )
-            """.trimIndent(),
-            MapSqlParameterSource(mapOf(
-                "miljo" to miljø.name, "id" to id,
-                "actor" to actor,
-                "tidspunkt" to tidspunkt.tilDatabaseTid(),
-                "godkjenningsfrist" to godkjenningsfrist.tilDatabaseTid(),
-            )),
+        ): Boolean = énRadEndret(
+            jdbc.update(
+                """
+                    UPDATE bestilling b
+                    SET utforelsesstatus = 'KJORER', utfort_av = :actor,
+                        utforelse_startet_at = :tidspunkt, endret_av = :actor, endret_at = :tidspunkt
+                    WHERE b.id = :id AND b.miljo = :miljo
+                      AND b.bestillingsstatus = 'GODKJENT'
+                      AND b.utforelsesstatus = 'IKKE_STARTET'
+                      AND b.overstyrt_at IS NULL
+                      AND EXISTS (
+                          SELECT 1
+                          FROM bestillingslogg bl
+                          WHERE bl.bestilling_id = b.id
+                            AND bl.hendelse = 'GODKJENT'
+                            AND bl.bestillingsdigest = b.bestillingsdigest
+                            AND bl.opprettet_at > :godkjenningsfrist
+                      )
+                """.trimIndent(),
+                MapSqlParameterSource(mapOf(
+                    "miljo" to miljø.name, "id" to id,
+                    "actor" to actor,
+                    "tidspunkt" to tidspunkt.tilDatabaseTid(),
+                    "godkjenningsfrist" to godkjenningsfrist.tilDatabaseTid(),
+                )),
+            ),
         )
 
         fun avstem(
@@ -222,37 +229,39 @@ class BestillingRepository(
             utfall: Avstemmingsutfall,
             tidspunkt: Instant,
             startetFørEllerVed: Instant,
-        ): Int {
+        ): Boolean {
             val (status, avsluttetAt, startedAtCleared) = when (utfall) {
                 Avstemmingsutfall.BEKREFTET_UTFORT ->
                     Triple(LagretBestilling.Utførelsesstatus.FULLFORT, tidspunkt, false)
                 Avstemmingsutfall.BEKREFTET_IKKE_UTFORT ->
                     Triple(LagretBestilling.Utførelsesstatus.IKKE_STARTET, null, true)
             }
-            return jdbc.update(
-                """
-                    UPDATE bestilling
-                    SET utforelsesstatus = :status,
-                        utfort_av = CASE WHEN :startedAtCleared THEN NULL ELSE utfort_av END,
-                        utforelse_avsluttet_at = :avsluttetAt,
-                        utforelse_http_status = NULL,
-                        utforelse_feil = NULL,
-                        utforelse_startet_at = CASE WHEN :startedAtCleared THEN NULL ELSE utforelse_startet_at END,
-                        endret_av = :actor, endret_at = :tidspunkt
-                    WHERE id = :id
-                      AND miljo = :miljo
-                      AND utforelsesstatus = 'KJORER'
-                      AND utforelse_startet_at <= :startetForEllerVed
-                """.trimIndent(),
-                MapSqlParameterSource(mapOf(
-                    "miljo" to miljø.name, "id" to id,
-                    "actor" to actor,
-                    "status" to status.name,
-                    "avsluttetAt" to avsluttetAt?.tilDatabaseTid(),
-                    "startedAtCleared" to startedAtCleared,
-                    "tidspunkt" to tidspunkt.tilDatabaseTid(),
-                    "startetForEllerVed" to startetFørEllerVed.tilDatabaseTid(),
-                )),
+            return énRadEndret(
+                jdbc.update(
+                    """
+                        UPDATE bestilling
+                        SET utforelsesstatus = :status,
+                            utfort_av = CASE WHEN :startedAtCleared THEN NULL ELSE utfort_av END,
+                            utforelse_avsluttet_at = :avsluttetAt,
+                            utforelse_http_status = NULL,
+                            utforelse_feil = NULL,
+                            utforelse_startet_at = CASE WHEN :startedAtCleared THEN NULL ELSE utforelse_startet_at END,
+                            endret_av = :actor, endret_at = :tidspunkt
+                        WHERE id = :id
+                          AND miljo = :miljo
+                          AND utforelsesstatus = 'KJORER'
+                          AND utforelse_startet_at <= :startetForEllerVed
+                    """.trimIndent(),
+                    MapSqlParameterSource(mapOf(
+                        "miljo" to miljø.name, "id" to id,
+                        "actor" to actor,
+                        "status" to status.name,
+                        "avsluttetAt" to avsluttetAt?.tilDatabaseTid(),
+                        "startedAtCleared" to startedAtCleared,
+                        "tidspunkt" to tidspunkt.tilDatabaseTid(),
+                        "startetForEllerVed" to startetFørEllerVed.tilDatabaseTid(),
+                    )),
+                ),
             )
         }
 
@@ -263,32 +272,40 @@ class BestillingRepository(
             httpStatus: Int? = null,
             feil: String? = null,
             expectedStatus: LagretBestilling.Utførelsesstatus = LagretBestilling.Utførelsesstatus.KJORER,
-        ): Int {
+        ): Boolean {
             require(status == LagretBestilling.Utførelsesstatus.FULLFORT || status == LagretBestilling.Utførelsesstatus.FEILET) {
                 "Kun terminal utførelsesstatus kan lagres her"
             }
-            return jdbc.update(
-                """
-                    UPDATE bestilling
-                    SET utforelsesstatus = :status,
-                        utforelse_avsluttet_at = :tidspunkt,
-                        utforelse_http_status = :httpStatus,
-                        utforelse_feil = :feil,
-                        endret_av = utfort_av,
-                        endret_at = :tidspunkt
-                    WHERE id = :id AND miljo = :miljo
-                      AND utforelsesstatus = :expectedStatus
-                """.trimIndent(),
-                MapSqlParameterSource().apply {
-                    addValue("status", status.name)
-                    addValue("expectedStatus", expectedStatus.name)
-                    addValue("tidspunkt", tidspunkt.tilDatabaseTid())
-                    addValue("httpStatus", httpStatus)
-                    addValue("feil", feil?.take(500))
-                    addValue("miljo", miljø.name)
-                    addValue("id", id)
-                },
+            return énRadEndret(
+                jdbc.update(
+                    """
+                        UPDATE bestilling
+                        SET utforelsesstatus = :status,
+                            utforelse_avsluttet_at = :tidspunkt,
+                            utforelse_http_status = :httpStatus,
+                            utforelse_feil = :feil,
+                            endret_av = utfort_av,
+                            endret_at = :tidspunkt
+                        WHERE id = :id AND miljo = :miljo
+                          AND utforelsesstatus = :expectedStatus
+                    """.trimIndent(),
+                    MapSqlParameterSource().apply {
+                        addValue("status", status.name)
+                        addValue("expectedStatus", expectedStatus.name)
+                        addValue("tidspunkt", tidspunkt.tilDatabaseTid())
+                        addValue("httpStatus", httpStatus)
+                        addValue("feil", feil?.take(500))
+                        addValue("miljo", miljø.name)
+                        addValue("id", id)
+                    },
+                ),
             )
+        }
+
+        private fun énRadEndret(oppdaterteRader: Int): Boolean = when (oppdaterteRader) {
+            1 -> true
+            0 -> false
+            else -> error("Forventet maks én oppdatert rad, fikk $oppdaterteRader")
         }
 
     }

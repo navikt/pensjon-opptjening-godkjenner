@@ -65,7 +65,7 @@ class TestMiljøInitializer : ApplicationContextInitializer<ConfigurableApplicat
         applicationContext.addApplicationListener(
             ApplicationListener<ApplicationReadyEvent> { event ->
                 event.applicationContext.getBean(JdbcTemplate::class.java)
-                    .execute("TRUNCATE TABLE innsynslogg, revisjonslogg, beslutning, bestilling")
+                    .execute("TRUNCATE TABLE innsynslogg, bestillingslogg, bestilling")
             },
         )
     }

@@ -1,6 +1,5 @@
 package no.nav.pensjonopptjening.godkjenning.shared.web
 
-import no.nav.pensjonopptjening.godkjenning.shared.downstream.NedstrømsfeilException
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import org.springframework.mock.web.MockHttpServletRequest
@@ -19,8 +18,8 @@ class ExceptionHandlerTest {
             request,
         )
 
-        assertEquals(HttpStatus.FORBIDDEN, response?.statusCode)
-        val body = assertIs<Feilsvar>(response?.body)
+        assertEquals(HttpStatus.FORBIDDEN, response.statusCode)
+        val body = assertIs<Feilsvar>(response.body)
         assertEquals("Forespørselen ble avvist", body.message)
     }
 
@@ -31,20 +30,8 @@ class ExceptionHandlerTest {
             request,
         )
 
-        assertEquals(HttpStatus.BAD_REQUEST, response?.statusCode)
-        val body = assertIs<Feilsvar>(response?.body)
+        assertEquals(HttpStatus.BAD_REQUEST, response.statusCode)
+        val body = assertIs<Feilsvar>(response.body)
         assertEquals("Ugyldig FNR", body.message)
-    }
-
-    @Test
-    fun `NedstrømsfeilException gir 502 uten interne detaljer`() {
-        val response = ExceptionHandler().handleNedstrømsfeil(
-            NedstrømsfeilException("POPP svarte 500 med sensitiv detalj"),
-            request,
-        )
-
-        assertEquals(HttpStatus.BAD_GATEWAY, response?.statusCode)
-        val body = assertIs<Feilsvar>(response?.body)
-        assertEquals("Nedstrømskall feilet", body.message)
     }
 }

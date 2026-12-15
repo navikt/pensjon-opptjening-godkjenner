@@ -17,8 +17,8 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Opprettelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Utførelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.lagretTestbestilling
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BeslutningRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
+import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.testkall
 import no.nav.pensjonopptjening.godkjenning.bestilling.testkaller
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.GodkjenningsResultat
@@ -44,7 +44,7 @@ import org.springframework.test.web.client.match.MockRestRequestMatchers.method
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
-import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionOperations
 import tools.jackson.databind.json.JsonMapper
 
 class PoppKlientTest {
@@ -101,7 +101,7 @@ class PoppKlientTest {
 
         val respons = klient.hentPolInnsyn(mål, personId)
 
-        assertEquals(objectMapper.readTree("{}"), respons)
+        assertEquals(JsonKildesvar.Ok(objectMapper.readTree("{}")), respons)
         server.verify()
         verify(exactly = 1) { tokenkilde.brukertoken(mål) }
         verify(exactly = 0) { tokenkilde.maskintoken(any()) }
@@ -132,17 +132,15 @@ class PoppKlientTest {
         val bestillinger = mockk<BestillingRepository>()
         val miljøbestillinger = mockk<BestillingRepository.Miljøavgrenset>()
         every { bestillinger.avgrensTilMiljø(Miljø.Q1) } returns miljøbestillinger
-        val beslutninger = mockk<BeslutningRepository>()
-        val tx = mockk<PlatformTransactionManager>(relaxed = true)
-        every { tx.getTransaction(any()) } returns mockk(relaxed = true)
+        val bestillingslogg = mockk<BestillingsloggRepository>(relaxed = true)
         val clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)
         val utfør = Utfør(
-            bestillinger, beslutninger, mockk(relaxed = true), utfører, tx, clock,
+            bestillinger, bestillingslogg, utfører, TransactionOperations.withoutTransaction(), clock,
         )
         every { miljøbestillinger.findById(bestilling.id) } returns bestilling
-        every { beslutninger.sisteGodkjentTidspunkt(bestilling.id, bestilling.bestillingsdigest) } returns clock.instant()
-        every { miljøbestillinger.claimUtførelse(bestilling.id, "bestiller", any(), any()) } returns 1
-        every { miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), any(), any(), any()) } returns 1
+        every { bestillingslogg.sisteGodkjentTidspunkt(bestilling.id, bestilling.bestillingsdigest) } returns clock.instant()
+        every { miljøbestillinger.claimUtførelse(bestilling.id, "bestiller", any(), any()) } returns true
+        every { miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), any(), any(), any()) } returns true
         every { tokenkilde.brukertoken(q1) } returns "q1-token"
         server.expect(requestTo(q1.baseUrl + sti))
             .andExpect(method(HttpMethod.PUT))

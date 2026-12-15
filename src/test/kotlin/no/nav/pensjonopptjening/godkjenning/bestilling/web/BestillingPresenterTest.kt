@@ -6,7 +6,7 @@ import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.KlientId
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Miljø
 import no.nav.pensjonopptjening.godkjenning.bestilling.lagretTestbestilling
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingstilstandsregler
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Ordinær
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Opprettelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Utførelse
@@ -59,7 +59,7 @@ class BestillingPresenterTest {
             .medUtførelse(Utførelse.Kjører(tidspunkt.minusSeconds(30), "executor"))
         val gammel = bestilling
             .medForløp(Ordinær(Ordinær.Beslutning.Godkjent))
-            .medUtførelse(Utførelse.Kjører(tidspunkt.minus(Bestillingstilstandsregler.AVSTEMMINGSMARGIN), "executor"))
+            .medUtførelse(Utførelse.Kjører(tidspunkt.minus(LagretBestilling.AVSTEMMINGSMARGIN), "executor"))
 
         assertEquals(emptyList<String>(), presenter.tilVisning(fersk).tillatteHandlinger)
         assertEquals(listOf("AVSTEM"), presenter.tilVisning(gammel).tillatteHandlinger)

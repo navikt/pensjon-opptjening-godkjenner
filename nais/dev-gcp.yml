@@ -128,8 +128,8 @@ spec:
       - type: POSTGRES_18
         cascadingDelete: false
         diskAutoresize: true
-        name: pensjon-opptjening-godkjenner-dev
+        name: pensjon-opptjening-godkjenner
         tier: db-custom-1-3840
         databases:
-          - name: pensjon-opptjening-godkjenner-dev
+          - name: pensjon-opptjening-godkjenner
             envVarPrefix: DATABASE

@@ -1,37 +1,60 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.web
 
 import jakarta.servlet.http.HttpServletRequest
+import no.nav.pensjonopptjening.godkjenning.bestilling.application.Bestill
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Mottaker
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Skrivekall
+import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.SkrivekallJson
 import no.nav.pensjonopptjening.godkjenning.shared.http.RequestBody
+import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 
-internal sealed interface TolkningAvSkrivekall {
-    data class Gyldig(val kall: Skrivekall) : TolkningAvSkrivekall
-    data object ManglerMottakersti : TolkningAvSkrivekall
-    data object UgyldigForespørsel : TolkningAvSkrivekall
+internal fun mottaBestilling(
+    bestill: Bestill,
+    skrivekallJson: SkrivekallJson,
+    kaller: Kaller,
+    request: HttpServletRequest,
+    ruteprefiks: String,
+    mottaker: Mottaker,
+    body: ByteArray?,
+    feilmelding: String,
+): ResponseEntity<out BestillingsmottakSvar> {
+    val skrivekall = tolkSkrivekall(request, ruteprefiks, mottaker, body)
+        ?: return jsonSvar(HttpStatus.BAD_REQUEST, BestillingsmottakSvar.UgyldigForespørsel(feilmelding))
 
-    companion object {
-        fun fraForespørsel(
-            request: HttpServletRequest,
-            ruteprefiks: String,
-            mottaker: Mottaker,
-            body: ByteArray?,
-        ): TolkningAvSkrivekall {
-            val fulltRuteprefiks = request.contextPath + ruteprefiks
-            val forespørselssti = request.requestURI
-            if (forespørselssti == fulltRuteprefiks || forespørselssti == "$fulltRuteprefiks/") return ManglerMottakersti
-            if (!forespørselssti.startsWith("$fulltRuteprefiks/")) return UgyldigForespørsel
+    val opprettet = bestill.opprett(kaller, skrivekallJson.lagre(skrivekall))
+    return jsonSvar(
+        HttpStatus.ACCEPTED,
+        BestillingsmottakSvar.BestillingOpprettet(
+            bestillingId = opprettet.id,
+            status = opprettet.status.name,
+            message = "Kallet venter på godkjenning",
+        ),
+    )
+}
 
-            val kall = Skrivekall.fraRåfelter(
-                mottaker = mottaker,
-                method = request.method,
-                path = forespørselssti.removePrefix(fulltRuteprefiks),
-                query = request.queryString,
-                contentType = request.getHeader(HttpHeaders.CONTENT_TYPE),
-                body = if (body == null) RequestBody.Empty else RequestBody.Bytes(body),
-            ) ?: return UgyldigForespørsel
-            return Gyldig(kall)
-        }
-    }
+internal fun <T : BestillingsmottakSvar> jsonSvar(status: HttpStatus, svar: T): ResponseEntity<T> =
+    ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(svar)
+
+private fun tolkSkrivekall(
+    request: HttpServletRequest,
+    ruteprefiks: String,
+    mottaker: Mottaker,
+    body: ByteArray?,
+): Skrivekall? {
+    val fulltRuteprefiks = request.contextPath + ruteprefiks
+    val forespørselssti = request.requestURI
+    if (!forespørselssti.startsWith("$fulltRuteprefiks/") || forespørselssti == "$fulltRuteprefiks/") return null
+
+    return Skrivekall.fraRåfelter(
+        mottaker = mottaker,
+        method = request.method,
+        path = forespørselssti.removePrefix(fulltRuteprefiks),
+        query = request.queryString,
+        contentType = request.getHeader(HttpHeaders.CONTENT_TYPE),
+        body = if (body == null) RequestBody.Empty else RequestBody.Bytes(body),
+    )
 }

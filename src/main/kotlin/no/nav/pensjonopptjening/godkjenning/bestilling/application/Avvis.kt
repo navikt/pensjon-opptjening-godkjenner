@@ -1,33 +1,32 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.application
 
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.BestillingDigest
-
 import java.time.Clock
 import java.time.Instant
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Beslutning
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.BestillingDigest
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Revisjonslogg
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Revisjonshendelse
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BeslutningRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.RevisjonsloggRepository
+import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.shared.logging.AppLogger
 import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
-import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionOperations
 
-open class Avvis(
+class Avvis(
     private val bestillingRepository: BestillingRepository,
-    private val beslutningRepository: BeslutningRepository,
-    private val revisjonsloggRepository: RevisjonsloggRepository,
+    private val bestillingsloggRepository: BestillingsloggRepository,
+    private val transactionOperations: TransactionOperations,
     private val clock: Clock,
 ) {
     private val log = AppLogger(Avvis::class)
 
-    @Transactional
-    open fun utfør(kaller: Kaller, id: Long, begrunnelse: String): GodkjenningsResultat<Instant> {
-        val actor = kaller.actor
+    fun utfør(kaller: Kaller, id: Long, begrunnelse: String): GodkjenningsResultat<Instant> {
         val avvisningsbegrunnelse = Begrunnelse.fra(begrunnelse)
+        return transactionOperations.execute { utførITransaksjon(kaller, id, avvisningsbegrunnelse) }
+    }
+
+    private fun utførITransaksjon(kaller: Kaller, id: Long, avvisningsbegrunnelse: Begrunnelse): GodkjenningsResultat<Instant> {
+        val actor = kaller.actor
         val bestillinger = bestillingRepository.avgrensTilMiljø(kaller.opphav.miljø)
         val bestilling = bestillinger.findById(id)
             ?: return GodkjenningsResultat.IkkeFunnet("Fant ikke bestilling med ID $id")
@@ -49,18 +48,13 @@ open class Avvis(
                 if (!bestillinger.endreStatusHvisUendret(bestilling, LagretBestilling.Bestillingsstatus.UTLOPT, actor.value, tidspunkt)) {
                     return GodkjenningsResultat.UgyldigTilstand("Bestillingen er endret. Hent den på nytt.")
                 }
-                beslutningRepository.opprettBeslutning(
-                    Beslutning.Ny(
-                        bestillingId = id, besluttetAv = actor, besluttetAt = tidspunkt,
-                        beslutning = Beslutning.Beslutningstype.UTLOPT, bestillingsdigest = bestilling.bestillingsdigest,
-                    ),
-                )
-                revisjonsloggRepository.opprettLogg(
-                    Revisjonslogg.Ny(
-                        bestillingId = id, aktør = actor, action = Revisjonshendelse.EXPIRED,
-                        detaljer = "approval expired", bestillingsdigest = bestilling.bestillingsdigest,
-                        opprettetAt = tidspunkt,
-                    ),
+                bestillingsloggRepository.opprettLogg(
+                    bestillingId = id,
+                    aktør = actor,
+                    hendelse = Bestillingshendelse.EXPIRED,
+                    bestillingsdigest = bestilling.bestillingsdigest,
+                    opprettetAt = tidspunkt,
+                    detaljer = "approval expired",
                 )
                 return GodkjenningsResultat.Utløpt("Bestilling $id er utløpt")
             }
@@ -79,20 +73,13 @@ open class Avvis(
             return GodkjenningsResultat.UgyldigTilstand("Bestillingen er endret. Hent den på nytt.")
         }
 
-        beslutningRepository.opprettBeslutning(
-            Beslutning.Ny(
-                bestillingId = id, besluttetAv = actor, besluttetAt = tidspunkt,
-                beslutning = Beslutning.Beslutningstype.AVIST, begrunnelse = avvisningsbegrunnelse,
-                bestillingsdigest = bestilling.bestillingsdigest,
-            ),
-        )
-        revisjonsloggRepository.opprettLogg(
-            Revisjonslogg.Ny(
-                bestillingId = id, aktør = actor,
-                action = if (ettergodkjenning) Revisjonshendelse.ETTERGODKJENNING_AVVIST else Revisjonshendelse.AVVIST,
-                detaljer = avvisningsbegrunnelse.value, bestillingsdigest = bestilling.bestillingsdigest,
-                opprettetAt = tidspunkt,
-            ),
+        bestillingsloggRepository.opprettLogg(
+            bestillingId = id,
+            aktør = actor,
+            hendelse = if (ettergodkjenning) Bestillingshendelse.ETTERGODKJENNING_AVVIST else Bestillingshendelse.AVVIST,
+            bestillingsdigest = bestilling.bestillingsdigest,
+            opprettetAt = tidspunkt,
+            detaljer = avvisningsbegrunnelse.value,
         )
 
         log.info("Bestilling $id avvist av ${actor.value}")

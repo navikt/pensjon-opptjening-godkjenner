@@ -19,7 +19,7 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Mottaker
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.KlientId
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Miljø
-import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Beslutning
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Opprettelse
@@ -29,8 +29,7 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Utførelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling.Bestillingsstatus
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.lagreTestbestilling
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BeslutningRepository
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.RevisjonsloggRepository
+import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -58,10 +57,7 @@ class BestillingControllerTest {
     private lateinit var bestillingRepository: BestillingRepository
 
     @Autowired
-    private lateinit var beslutningRepository: BeslutningRepository
-
-    @Autowired
-    private lateinit var revisjonsloggRepository: RevisjonsloggRepository
+    private lateinit var bestillingsloggRepository: BestillingsloggRepository
 
     @Autowired
     private lateinit var jdbc: org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations
@@ -83,10 +79,10 @@ class BestillingControllerTest {
     }
 
     @Test
-    fun `personinnsyn lagrer innlogget aktør i en innsynslogg som ikke kan endres`() {
+    fun `innsyn med FNR lagrer innlogget aktør i en innsynslogg som ikke kan endres`() {
         val response = post(
             "/api/godkjenning/innsyn",
-            """{"operasjon":"PERSONINNSYN","funksjon":"hent person","subjekt":{"type":"PERSON","verdi":"12345678901"},"begrunnelse":"tjenstlig behov"}""",
+            """{"funksjon":"hent person","subjekt":{"type":"FNR","verdi":"12345678901"},"begrunnelse":"tjenstlig behov"}""",
             aktør = "audit-user",
         )
 
@@ -100,46 +96,30 @@ class BestillingControllerTest {
     }
 
     @Test
-    fun `request body for ikke personbundet datauttrekk lagrer omfanget eksplisitt`() {
+    fun `innsyn uten subjekt lagres med null subjekttype for generell driftsliste`() {
         val response = post(
             "/api/godkjenning/innsyn",
-            """{"operasjon":"DATAUTTREKK","funksjon":"pgi list feilede","subjekt":{"type":"IKKE_PERSONBUNDET"}}""",
+            """{"funksjon":"pgi list feilede"}""",
             aktør = "audit-user",
         )
 
-        assert(response.statusCode() == 201)
-        assert(response.body().contains("\"type\":\"IKKE_PERSONBUNDET\""))
-        val subjectType = jdbc.enesteInnsynssubjekttype()
-        assert(subjectType == "IKKE_PERSONBUNDET")
+        assertEquals(201, response.statusCode())
+        assertTrue(response.body().contains("\"subjekt\":null"))
+        assertEquals(null, jdbc.enesteInnsynssubjekttype())
     }
 
     @Test
-    fun `request body med behandling som subjekt lagrer administrativ lesing av behandlingen`() {
+    fun `innsyn med behandling som subjekt lagrer behandlings-ID`() {
         val response = post(
             "/api/godkjenning/innsyn",
-            """{"operasjon":"ADMINISTRATIV_LESING","funksjon":"hent behandling","subjekt":{"type":"BEHANDLING","verdi":"42"}}""",
+            """{"funksjon":"hent behandling","subjekt":{"type":"BEHANDLING","verdi":"42"}}""",
             aktør = "audit-user",
         )
 
-        assert(response.statusCode() == 201)
-        assert(response.body().contains("\"type\":\"BEHANDLING\""))
-        assert(response.body().contains("\"verdi\":\"42\""))
-        val subjectType = jdbc.enesteInnsynssubjekttype()
-        assert(subjectType == "BEHANDLING")
-    }
-
-    @Test
-    fun `request body uten subjekt lagrer administrativ lesing uten bestemt ressurs`() {
-        val response = post(
-            "/api/godkjenning/innsyn",
-            """{"operasjon":"ADMINISTRATIV_LESING","funksjon":"hent oppgavestatus"}""",
-            aktør = "audit-user",
-        )
-
-        assert(response.statusCode() == 201)
-        assert(response.body().contains("\"subjekt\":null"))
-        val subjectType = jdbc.enesteInnsynssubjekttype()
-        assert(subjectType == null)
+        assertEquals(201, response.statusCode())
+        assertTrue(response.body().contains("\"type\":\"BEHANDLING\""))
+        assertTrue(response.body().contains("\"verdi\":\"42\""))
+        assertEquals("BEHANDLING", jdbc.enesteInnsynssubjekttype())
     }
 
     @Test
@@ -294,12 +274,10 @@ class BestillingControllerTest {
         assert(response.statusCode() == 200)
         val oppdatert = bestillingRepository.avgrensTilMiljø(Miljø.Q2).findById(bestilling.id)
         assert(oppdatert?.status == Bestillingsstatus.AVIST)
-        val beslutning = beslutningRepository.findByBestillingId(bestilling.id).single()
-        val logg = revisjonsloggRepository.findByBestillingId(bestilling.id).single()
-        assertEquals("Manglar dokumentasjon", beslutning.begrunnelse?.value)
-        assertEquals(bestilling.bestillingsdigest, beslutning.bestillingsdigest)
+        val logg = bestillingsloggRepository.findByBestillingId(bestilling.id).single()
+        assertEquals(Bestillingshendelse.AVVIST, logg.hendelse)
+        assertEquals("Manglar dokumentasjon", logg.detaljer)
         assertEquals(bestilling.bestillingsdigest, logg.bestillingsdigest)
-        assertEquals(Navident.fra("saksbehandler2"), beslutning.besluttetAv)
         assertEquals(Navident.fra("saksbehandler2"), logg.aktør)
     }
 
@@ -448,14 +426,12 @@ class BestillingControllerTest {
         val savedId = jdbc.lagreTestbestilling(bestilling)
         if (status == Bestillingsstatus.GODKJENT && bestilling.utførelse.status == LagretBestilling.Utførelsesstatus.IKKE_STARTET) {
             val godkjenningstidspunkt = godkjentAt ?: tidspunkt
-            beslutningRepository.opprettBeslutning(
-                Beslutning.Ny(
-                    bestillingId = savedId,
-                    besluttetAv = Navident.fra("checker"),
-                    besluttetAt = godkjenningstidspunkt,
-                    beslutning = Beslutning.Beslutningstype.GODKJENT,
-                    bestillingsdigest = bestilling.bestillingsdigest,
-                ),
+            bestillingsloggRepository.opprettLogg(
+                bestillingId = savedId,
+                aktør = Navident.fra("checker"),
+                hendelse = Bestillingshendelse.GODKJENT,
+                bestillingsdigest = bestilling.bestillingsdigest,
+                opprettetAt = godkjenningstidspunkt,
             )
         }
         val found = bestillingRepository.avgrensTilMiljø(miljø).findById(savedId) ?: throw IllegalStateException("findById($savedId) returned null")

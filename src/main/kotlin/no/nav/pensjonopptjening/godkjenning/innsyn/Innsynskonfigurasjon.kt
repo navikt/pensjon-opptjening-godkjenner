@@ -1,7 +1,6 @@
 package no.nav.pensjonopptjening.godkjenning.innsyn
 
 import no.nav.pensjonopptjening.godkjenning.innsyn.application.PolInnsynUttrekk
-import no.nav.pensjonopptjening.godkjenning.innsyn.application.RegistrertIntensjon
 import no.nav.pensjonopptjening.godkjenning.innsyn.persistence.InnsynsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.AfpKlient
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.Målkatalog
@@ -16,14 +15,10 @@ class Innsynskonfigurasjon {
     fun innsynsloggRepository(jdbc: NamedParameterJdbcOperations) = InnsynsloggRepository(jdbc)
 
     @Bean
-    fun intensjonsregister(repository: InnsynsloggRepository): RegistrertIntensjon.Register =
-        RegistrertIntensjon.Register(repository)
-
-    @Bean
     fun polInnsynUttrekk(
-        intensjonsregister: RegistrertIntensjon.Register,
+        innsynsloggRepository: InnsynsloggRepository,
         målkatalog: Målkatalog,
         poppKlient: PoppKlient,
         afpKlient: AfpKlient,
-    ): PolInnsynUttrekk = PolInnsynUttrekk(intensjonsregister, målkatalog, poppKlient, afpKlient)
+    ): PolInnsynUttrekk = PolInnsynUttrekk(innsynsloggRepository, målkatalog, poppKlient, afpKlient)
 }

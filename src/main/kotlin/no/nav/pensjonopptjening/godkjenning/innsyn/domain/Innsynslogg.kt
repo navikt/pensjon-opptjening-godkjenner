@@ -58,9 +58,16 @@ sealed interface Innsynsutfall {
 }
 
 sealed interface InnsynsSubjekt {
+    /** Person identifisert med fødselsnummer. Brukes når flyten allerede har fødselsnummer. */
     data class Fnr(val ident: FnrValue) : InnsynsSubjekt
+
+    /** Person identifisert med POPPs interne person-ID. Brukes når flyten opererer på person-ID uten å slå opp fødselsnummer. */
     data class PoppPersonId(val id: PoppPersonIdValue) : InnsynsSubjekt
+
+    /** Enkeltbehandling i fagsystemet, identifisert med behandlings-ID. */
     data class Behandling(val id: RessursId) : InnsynsSubjekt
+
+    /** Andre identifiserbare objekter enn person og behandling, for eksempel PGI-hendelser (`PGI_HENDELSE`), PGI-jobber (`PGI`) eller filer (`FIL`). */
     data class Ressurs(val type: Ressurstype, val id: RessursId) : InnsynsSubjekt
 }
 

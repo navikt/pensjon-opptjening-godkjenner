@@ -1,6 +1,5 @@
 package no.nav.pensjonopptjening.godkjenning.innsyn.web
 
-import com.fasterxml.jackson.annotation.JsonProperty
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
@@ -45,7 +44,7 @@ class PgiController(
             begrunnelse = begrunnelse,
             erVellykket = { json -> request.lagre || json.erIkkeFalse("success") },
         ) { popp, mål ->
-            popp.postJson(mål, "/pgi/hent/inntektsar", mapOf("fnr" to fnr.value, "ar" to request.år.value, "lagre" to request.lagre))
+            popp.postJson(mål, "/pgi/hent/inntektsar", mapOf("fnr" to fnr.value, "ar" to request.ar.value, "lagre" to request.lagre))
         }.tilResponseEntity()
     }
 
@@ -60,7 +59,7 @@ class PgiController(
             funksjon = Innsynsfunksjon.PGI_SYNKRONISERING_SJEKK,
             subjekt = InnsynsSubjekt.Fnr(fnr),
         ) { popp, mål ->
-            popp.postJson(mål, "/pgi-synkronisering/person/sjekk", mapOf("fnr" to fnr.value, "ar" to request.år.value))
+            popp.postJson(mål, "/pgi-synkronisering/person/sjekk", mapOf("fnr" to fnr.value, "ar" to request.ar.value))
         }.tilResponseEntity()
     }
 
@@ -75,7 +74,7 @@ class PgiController(
             funksjon = Innsynsfunksjon.PGI_SYNKRONISERING_HENTLOGG_PERSON,
             subjekt = InnsynsSubjekt.Fnr(fnr),
         ) { popp, mål ->
-            popp.postJson(mål, "/pgi-synkronisering/person/synkroniseringslogg", mapOf("fnr" to fnr.value, "ar" to request.år.value))
+            popp.postJson(mål, "/pgi-synkronisering/person/synkroniseringslogg", mapOf("fnr" to fnr.value, "ar" to request.ar.value))
         }.tilResponseEntity()
     }
 
@@ -93,7 +92,7 @@ class PgiController(
             begrunnelse = begrunnelse,
             erVellykket = { json -> json.erIkkeFalse("suksess") },
         ) { popp, mål ->
-            popp.postJson(mål, "/pgi-synkronisering/oppfolging/leggtil", mapOf("fnr" to fnr.value, "ar" to request.år.value))
+            popp.postJson(mål, "/pgi-synkronisering/oppfolging/leggtil", mapOf("fnr" to fnr.value, "ar" to request.ar.value))
         }.tilResponseEntity()
     }
 
@@ -114,7 +113,7 @@ class PgiController(
             popp.postJson(
                 mål,
                 "/pgi/feilet/status",
-                mapOf("fnr" to fnr.value, "ar" to request.år.value, "status" to request.status.name, "begrunnelse" to begrunnelse.value),
+                mapOf("fnr" to fnr.value, "ar" to request.ar.value, "status" to request.status.name, "begrunnelse" to begrunnelse.value),
             )
         }.tilResponseEntity()
     }
@@ -335,25 +334,25 @@ enum class PgiFeilinfoStatus {
 
 data class PgiHentRequest(
     val fnr: FnrValue,
-    @field:JsonProperty("ar") @param:JsonProperty("ar") val år: År,
+    val ar: År,
     val lagre: Boolean,
     @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
 )
 
 data class PgiPersonÅrRequest(
     val fnr: FnrValue,
-    @field:JsonProperty("ar") @param:JsonProperty("ar") val år: År,
+    val ar: År,
 )
 
 data class PgiOppfolgingLeggTilRequest(
     val fnr: FnrValue,
-    @field:JsonProperty("ar") @param:JsonProperty("ar") val år: År,
+    val ar: År,
     @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
 )
 
 data class PgiFeilinfoSettStatusRequest(
     val fnr: FnrValue,
-    @field:JsonProperty("ar") @param:JsonProperty("ar") val år: År,
+    val ar: År,
     val status: PgiFeilinfoStatus,
     @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
 )

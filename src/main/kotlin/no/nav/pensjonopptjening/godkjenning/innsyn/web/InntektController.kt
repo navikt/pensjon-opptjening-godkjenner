@@ -1,6 +1,5 @@
 package no.nav.pensjonopptjening.godkjenning.innsyn.web
 
-import com.fasterxml.jackson.annotation.JsonProperty
 import jakarta.validation.Valid
 import no.nav.pensjonopptjening.godkjenning.innsyn.application.PoppInnsynUtfører
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.År
@@ -34,7 +33,7 @@ class InntektController(
             funksjon = Innsynsfunksjon.INNTEKT_HENT,
             subjekt = InnsynsSubjekt.Fnr(fnr),
         ) { popp, mål ->
-            val svar = popp.postJson(mål, "/inntekt/hentgrunnlag", mapOf("fnr" to fnr.value, "fomAr" to request.år.value, "tomAr" to request.år.value))
+            val svar = popp.postJson(mål, "/inntekt/hentgrunnlag", mapOf("fnr" to fnr.value, "fomAr" to request.ar.value, "tomAr" to request.ar.value))
             if (svar is PoppSvar.Ok && svar.json.get("inntekter")?.isArray != true) PoppSvar.UgyldigSvar else svar
         }.tilResponseEntity()
     }
@@ -42,5 +41,5 @@ class InntektController(
 
 data class InntektHentRequest(
     val fnr: FnrValue,
-    @field:JsonProperty("ar") @param:JsonProperty("ar") val år: År,
+    val ar: År,
 )

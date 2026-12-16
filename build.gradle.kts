@@ -6,17 +6,17 @@ import org.springframework.boot.gradle.plugin.SpringBootPlugin
 val logbackEncoderVersion = "9.0"
 val wiremockVersion = "4.0.0-beta.44"
 val testcontainersVersion = "1.21.4"
-val flywayCoreVersion = "13.13.0"
-val navTokenSupportVersion = "6.0.12"
-val hibernateValidatorVersion = "9.1.3.Final"
-val springdocVersion = "3.1.0"
+val flywayCoreVersion = "13.14.0"
+val navTokenSupportVersion = "7.1.5"
+val hibernateValidatorVersion = "9.2.0.Final"
+val springdocVersion = "3.3.0"
 
 plugins {
-    val kotlinVersion = "2.4.21"
+    val kotlinVersion = "2.5.0"
     id("org.jetbrains.kotlin.jvm") version kotlinVersion
     id("org.jetbrains.kotlin.plugin.spring") version kotlinVersion
     id("org.springframework.boot") version "4.2.0"
-    id("io.github.ben-manes.versions") version "0.61.0"
+    id("io.github.ben-manes.versions") version "0.67.0"
 }
 
 group = "no.nav.pensjon.opptjening"
@@ -41,8 +41,9 @@ dependencies {
     // Native Gradle BOM-import (erstatter io.spring.dependency-management-pluginet). Constraints fra
     // spring-boot-dependencies gjelder transitivt til testImplementation (arver fra implementation).
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
-
-    implementation("org.slf4j:slf4j-api")
+    // Uten Kotlin BOM velger Spring Boot en eldre kotlin-reflect enn Kotlin-pluginen.
+    // Fjern linjen når Boot styrer samme Kotlin-versjon som pluginen og dependencyInsight bekrefter det uten linjen.
+    implementation(platform(kotlin("bom")))
 
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
@@ -59,19 +60,17 @@ dependencies {
     implementation("io.micrometer:micrometer-registry-prometheus")
     implementation("net.logstash.logback:logstash-logback-encoder:$logbackEncoderVersion")
 
-    implementation("org.apache.poi:poi-ooxml:5.5.1")
-
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:$springdocVersion")
 
     // Jackson 3 (Spring Boot 4 uses tools.jackson.*)
-    implementation("tools.jackson.module:jackson-module-kotlin:3.2.2")
+    implementation("tools.jackson.module:jackson-module-kotlin:3.3.1")
 
     testImplementation(kotlin("test"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 
     testImplementation("no.nav.security:token-validation-spring-test:$navTokenSupportVersion")
     testImplementation("io.kotest:kotest-runner-junit5:6.2.7")
-    testImplementation("io.mockk:mockk:1.14.13")
+    testImplementation("org.mockito.kotlin:mockito-kotlin:6.4.0")
     testImplementation("org.wiremock:wiremock:$wiremockVersion") // shaded egen Jetty; immun mot Boot 4 BOM
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
     testImplementation("org.testcontainers:postgresql:$testcontainersVersion")

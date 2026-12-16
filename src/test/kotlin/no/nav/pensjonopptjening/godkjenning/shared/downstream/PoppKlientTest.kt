@@ -1,8 +1,13 @@
 package no.nav.pensjonopptjening.godkjenning.shared.downstream
 
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import java.nio.charset.StandardCharsets
 import java.time.Clock
 import java.time.Instant
@@ -52,7 +57,7 @@ class PoppKlientTest {
 
     private val mål = Mål("http://popp/popp/api", "dev-gcp.pensjonopptjening.popp-q2")
     private val referanse = Bestillingsreferanse(42L, Sha256Digest("a".repeat(64)))
-    private val tokenkilde = mockk<Tokenkilde>()
+    private val tokenkilde = mock<Tokenkilde>()
     private val restClientBuilder = RestClientConfig().restClient().mutate()
     private val server = MockRestServiceServer.bindTo(restClientBuilder).build()
     private val restClient = restClientBuilder.build()
@@ -61,7 +66,7 @@ class PoppKlientTest {
 
     @BeforeEach
     fun setUp() {
-        every { tokenkilde.brukertoken(mål) } returns "popp-token"
+        whenever(tokenkilde.brukertoken(mål)) doReturn "popp-token"
         klient = PoppKlient(tokenkilde, restClient, objectMapper)
     }
 
@@ -104,8 +109,8 @@ class PoppKlientTest {
 
         assertEquals(JsonKildesvar.Ok(objectMapper.readTree("{}")), respons)
         server.verify()
-        verify(exactly = 1) { tokenkilde.brukertoken(mål) }
-        verify(exactly = 0) { tokenkilde.maskintoken(any()) }
+        verify(tokenkilde, times(1)).brukertoken(mål)
+        verify(tokenkilde, times(0)).maskintoken(any())
     }
 
     @Test
@@ -128,21 +133,21 @@ class PoppKlientTest {
             omsorgHjelpestønad = Mål("https://hjelpestonad.example/api", "dev-gcp.team.hjelpestonad"),
         )
         val utfører = StandardBestillingsutfører(
-            klient, målkatalog, mockk(),
+            klient, målkatalog, mock(),
         )
-        val bestillinger = mockk<BestillingRepository>()
-        val miljøbestillinger = mockk<BestillingRepository.Miljøavgrenset>()
-        every { bestillinger.avgrensTilMiljø(Miljø.Q1) } returns miljøbestillinger
-        val bestillingslogg = mockk<BestillingsloggRepository>(relaxed = true)
+        val bestillinger = mock<BestillingRepository>()
+        val miljøbestillinger = mock<BestillingRepository.Miljøavgrenset>()
+        whenever(bestillinger.avgrensTilMiljø(Miljø.Q1)) doReturn miljøbestillinger
+        val bestillingslogg = mock<BestillingsloggRepository>()
         val clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)
         val utfør = Utfør(
             bestillinger, bestillingslogg, utfører, TransactionOperations.withoutTransaction(), clock,
         )
-        every { miljøbestillinger.findById(bestilling.id) } returns bestilling
-        every { bestillingslogg.sisteGodkjentTidspunkt(bestilling.id, bestilling.bestillingsdigest) } returns clock.instant()
-        every { miljøbestillinger.claimUtførelse(bestilling.id, "bestiller", any(), any()) } returns true
-        every { miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), any(), any(), any()) } returns true
-        every { tokenkilde.brukertoken(q1) } returns "q1-token"
+        whenever(miljøbestillinger.findById(bestilling.id)) doReturn bestilling
+        whenever(bestillingslogg.sisteGodkjentTidspunkt(bestilling.id, bestilling.bestillingsdigest)) doReturn clock.instant()
+        whenever(miljøbestillinger.claimUtførelse(eq(bestilling.id), eq("bestiller"), any(), any())) doReturn true
+        whenever(miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())) doReturn true
+        whenever(tokenkilde.brukertoken(q1)) doReturn "q1-token"
         server.expect(requestTo(q1.baseUrl + sti))
             .andExpect(method(HttpMethod.PUT))
             .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer q1-token"))
@@ -155,8 +160,8 @@ class PoppKlientTest {
         assertEquals("POPP svarte med HTTP 503", feil.feil)
         assertEquals(503, feil.httpStatus)
         server.verify()
-        verify(exactly = 1) { tokenkilde.brukertoken(q1) }
-        verify(exactly = 0) { tokenkilde.brukertoken(mål) }
+        verify(tokenkilde, times(1)).brukertoken(q1)
+        verify(tokenkilde, times(0)).brukertoken(mål)
     }
 
     @Test

@@ -1,7 +1,8 @@
 package no.nav.pensjonopptjening.godkjenning.shared.time
 
-import io.mockk.every
-import io.mockk.mockk
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.junit.jupiter.api.Test
 import java.sql.ResultSet
 import java.time.Instant
@@ -23,16 +24,16 @@ class TidTest {
 
     @Test
     fun `tidspunkt med offset fra databasen leses som samme instant`() {
-        val rad = mockk<ResultSet>()
-        every { rad.getObject("tid", OffsetDateTime::class.java) } returns OffsetDateTime.parse("2026-01-15T13:45:12+01:00")
+        val rad = mock<ResultSet>()
+        whenever(rad.getObject("tid", OffsetDateTime::class.java)) doReturn OffsetDateTime.parse("2026-01-15T13:45:12+01:00")
 
         assertEquals(Instant.parse("2026-01-15T12:45:12Z"), rad.requiredInstant("tid"))
     }
 
     @Test
     fun `null fra databasen er bare tillatt for et valgfritt tidspunkt`() {
-        val rad = mockk<ResultSet>()
-        every { rad.getObject("tid", OffsetDateTime::class.java) } returns null
+        val rad = mock<ResultSet>()
+        whenever(rad.getObject("tid", OffsetDateTime::class.java)) doReturn null
 
         assertNull(rad.optionalInstant("tid"))
         assertFailsWith<IllegalStateException> { rad.requiredInstant("tid") }

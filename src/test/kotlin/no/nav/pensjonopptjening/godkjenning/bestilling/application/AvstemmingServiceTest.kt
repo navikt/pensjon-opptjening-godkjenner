@@ -1,8 +1,12 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.application
 
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -26,9 +30,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.transaction.support.TransactionOperations
 
 class AvstemmingServiceTest {
-    private val repository = mockk<BestillingRepository>()
-    private val miljøbestillinger = mockk<BestillingRepository.Miljøavgrenset>()
-    private val logs = mockk<BestillingsloggRepository>(relaxed = true)
+    private val repository = mock<BestillingRepository>()
+    private val miljøbestillinger = mock<BestillingRepository.Miljøavgrenset>()
+    private val logs = mock<BestillingsloggRepository>()
     private val tidspunkt = Instant.parse("2026-01-01T00:05:00Z")
     private val clock = Clock.fixed(tidspunkt, ZoneOffset.UTC)
     private val id = 1L
@@ -48,13 +52,13 @@ class AvstemmingServiceTest {
 
     @BeforeEach
     fun setup() {
-        every { repository.avgrensTilMiljø(Miljø.Q2) } returns miljøbestillinger
+        whenever(repository.avgrensTilMiljø(Miljø.Q2)) doReturn miljøbestillinger
         avstemming = Avstemming(repository, logs, TransactionOperations.withoutTransaction(), clock)
     }
 
     @Test
     fun `avstemming fra feil status gir ingen sideeffekt`() {
-        every { miljøbestillinger.findById(id) } returns bestilling.medUtførelse(
+        whenever(miljøbestillinger.findById(id)) doReturn bestilling.medUtførelse(
             Utførelse.Feilet(
                 startetAt = Instant.parse("2025-12-31T23:00:00Z"),
                 feiletAt = Instant.parse("2026-01-01T00:00:00Z"),
@@ -67,20 +71,20 @@ class AvstemmingServiceTest {
         assertIs<GodkjenningsResultat.UgyldigTilstand>(
             avstemming.avstem(testkaller("checker"), id, Avstemmingsutfall.BEKREFTET_UTFORT, "grunn"),
         )
-        verify(exactly = 0) { miljøbestillinger.avstem(any(), any(), any(), any(), any()) }
-        verify(exactly = 0) { logs.opprettLogg(any(), any(), any(), any(), any(), any()) }
+        verify(miljøbestillinger, times(0)).avstem(any(), any(), any(), any(), any())
+        verify(logs, times(0)).opprettLogg(any(), any(), any(), any(), any(), anyOrNull())
     }
 
     @Test
     fun `avstemming av fersk kjøring innenfor sikkerhetsmarginen avvises uten sideeffekt`() {
-        every { miljøbestillinger.findById(id) } returns bestilling.medUtførelse(
+        whenever(miljøbestillinger.findById(id)) doReturn bestilling.medUtførelse(
             Utførelse.Kjører(tidspunkt.minusSeconds(30), "executor"),
         )
 
         assertIs<GodkjenningsResultat.UgyldigTilstand>(
             avstemming.avstem(testkaller("checker"), id, Avstemmingsutfall.BEKREFTET_UTFORT, "grunn"),
         )
-        verify(exactly = 0) { miljøbestillinger.avstem(any(), any(), any(), any(), any()) }
-        verify(exactly = 0) { logs.opprettLogg(any(), any(), any(), any(), any(), any()) }
+        verify(miljøbestillinger, times(0)).avstem(any(), any(), any(), any(), any())
+        verify(logs, times(0)).opprettLogg(any(), any(), any(), any(), any(), anyOrNull())
     }
 }

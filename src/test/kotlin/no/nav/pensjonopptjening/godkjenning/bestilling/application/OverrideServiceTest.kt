@@ -1,8 +1,15 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.application
 
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.isNull
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -29,10 +36,10 @@ import org.junit.jupiter.api.Test
 import org.springframework.transaction.support.TransactionOperations
 
 class OverrideServiceTest {
-    private val repository = mockk<BestillingRepository>()
-    private val miljøbestillinger = mockk<BestillingRepository.Miljøavgrenset>()
-    private val logs = mockk<BestillingsloggRepository>(relaxed = true)
-    private val utfører = mockk<Bestillingsutfører>()
+    private val repository = mock<BestillingRepository>()
+    private val miljøbestillinger = mock<BestillingRepository.Miljøavgrenset>()
+    private val logs = mock<BestillingsloggRepository>()
+    private val utfører = mock<Bestillingsutfører>()
     private val clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)
     private val id = 1L
     private val bestilling = eligible()
@@ -40,17 +47,17 @@ class OverrideServiceTest {
 
     @BeforeEach
     fun setUp() {
-        every { repository.avgrensTilMiljø(Miljø.Q2) } returns miljøbestillinger
-        every { miljøbestillinger.findById(id) } returns bestilling
+        whenever(repository.avgrensTilMiljø(Miljø.Q2)) doReturn miljøbestillinger
+        whenever(miljøbestillinger.findById(id)) doReturn bestilling
         overstyr = Overstyr(repository, logs, utfører, TransactionOperations.withoutTransaction(), clock)
     }
 
     @Test
     fun `godkjenningspliktig POPP-kall kan hasteutføres én gang og venter deretter på ettergodkjenning`() {
         val calls = AtomicInteger()
-        every { miljøbestillinger.markerOverride(any(), any(), any(), any()) } returns true
-        every { miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), any(), any(), any()) } returns true
-        every { utfører.utfør(any()) } answers { calls.incrementAndGet(); Utførelsesresultat.Fullført(200) }
+        whenever(miljøbestillinger.markerOverride(any(), any(), any(), any())) doReturn true
+        whenever(miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())) doReturn true
+        whenever(utfører.utfør(any())) doAnswer { calls.incrementAndGet(); Utførelsesresultat.Fullført(200) }
 
         val resultat = assertIs<GodkjenningsResultat.Ok<LagretBestilling>>(overstyr.utfør(testkaller("maker"), id, "reason"))
         assertEquals(LagretBestilling.Tilstand.VenterPåEttergodkjenning, resultat.data.tilstand)
@@ -60,10 +67,10 @@ class OverrideServiceTest {
     @Test
     fun `overstyring som kjører eller har et registrert resultat gjør ikke et nytt eksternt kall`() {
         val calls = AtomicInteger()
-        every { miljøbestillinger.markerOverride(any(), any(), any(), any()) } returns false
-        every { utfører.utfør(any()) } answers { calls.incrementAndGet(); Utførelsesresultat.Fullført() }
+        whenever(miljøbestillinger.markerOverride(any(), any(), any(), any())) doReturn false
+        whenever(utfører.utfør(any())) doAnswer { calls.incrementAndGet(); Utførelsesresultat.Fullført() }
         for (status in listOf(LagretBestilling.Utførelsesstatus.KJORER, LagretBestilling.Utførelsesstatus.FULLFORT, LagretBestilling.Utførelsesstatus.FEILET)) {
-            every { miljøbestillinger.findById(id) } returns bestilling
+            whenever(miljøbestillinger.findById(id)) doReturn bestilling
                 .medForløp(Hasteoverstyrt(Overstyring("maker", clock.instant(), "reason")))
                 .medUtførelse(Utførelse.from(
                     status = status,
@@ -81,8 +88,8 @@ class OverrideServiceTest {
     @Test
     fun `overstyring uten utførelsesrett avvises uten eksternt kall`() {
         val calls = AtomicInteger()
-        every { miljøbestillinger.markerOverride(any(), any(), any(), any()) } returns false
-        every { utfører.utfør(any()) } answers { calls.incrementAndGet(); Utførelsesresultat.Fullført() }
+        whenever(miljøbestillinger.markerOverride(any(), any(), any(), any())) doReturn false
+        whenever(utfører.utfør(any())) doAnswer { calls.incrementAndGet(); Utførelsesresultat.Fullført() }
 
         assertIs<GodkjenningsResultat.UgyldigTilstand>(overstyr.utfør(testkaller("maker"), id, "reason"))
         assertEquals(0, calls.get())
@@ -91,13 +98,13 @@ class OverrideServiceTest {
     @Test
     fun `overstyring som ikke får lagret utfallet avvises uten nytt kall eller logg om fullføring`() {
         val calls = AtomicInteger()
-        every { miljøbestillinger.markerOverride(any(), any(), any(), any()) } returns true
-        every { miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), any(), any(), any()) } returns false
-        every { utfører.utfør(any()) } answers { calls.incrementAndGet(); Utførelsesresultat.Fullført(200) }
+        whenever(miljøbestillinger.markerOverride(any(), any(), any(), any())) doReturn true
+        whenever(miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())) doReturn false
+        whenever(utfører.utfør(any())) doAnswer { calls.incrementAndGet(); Utførelsesresultat.Fullført(200) }
 
         assertIs<GodkjenningsResultat.UgyldigTilstand>(overstyr.utfør(testkaller("maker"), id, "reason"))
         assertEquals(1, calls.get())
-        verify(exactly = 0) { logs.opprettLogg(any(), any(), Bestillingshendelse.UTFORELSE_FULLFORT, any(), any(), any()) }
+        verify(logs, times(0)).opprettLogg(any(), any(), eq(Bestillingshendelse.UTFORELSE_FULLFORT), any(), any(), anyOrNull())
     }
 
     private fun eligible() = lagretTestbestilling(
@@ -109,8 +116,8 @@ class OverrideServiceTest {
 }
 
 class GodkjennClaimServiceTest {
-    private val repository = mockk<BestillingRepository>()
-    private val logs = mockk<BestillingsloggRepository>(relaxed = true)
+    private val repository = mock<BestillingRepository>()
+    private val logs = mock<BestillingsloggRepository>()
     private val clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)
     private val id = 2L
 
@@ -118,16 +125,16 @@ class GodkjennClaimServiceTest {
     fun `godkjenning fra en annen bruker lagrer godkjent status og bestillingslogg`() {
         val b = lagretTestbestilling(opphav = Opphav(Miljø.Q2, KlientId(UUID.randomUUID())), id = id,
             opprettelse = Opprettelse("maker", clock.instant()), utløperAt = clock.instant().plusSeconds(3600), kall = testkall())
-        val miljøbestillinger = mockk<BestillingRepository.Miljøavgrenset>()
-        every { repository.avgrensTilMiljø(Miljø.Q2) } returns miljøbestillinger
-        every { miljøbestillinger.findById(id) } returns b
-        every { miljøbestillinger.endreStatusHvisUendret(b, LagretBestilling.Bestillingsstatus.GODKJENT, "checker", any()) } returns true
+        val miljøbestillinger = mock<BestillingRepository.Miljøavgrenset>()
+        whenever(repository.avgrensTilMiljø(Miljø.Q2)) doReturn miljøbestillinger
+        whenever(miljøbestillinger.findById(id)) doReturn b
+        whenever(miljøbestillinger.endreStatusHvisUendret(eq(b), eq(LagretBestilling.Bestillingsstatus.GODKJENT), eq("checker"), any())) doReturn true
         val service = Godkjenn(repository, logs, TransactionOperations.withoutTransaction(), clock)
 
         val resultat = assertIs<GodkjenningsResultat.Ok<Pair<LagretBestilling, Instant>>>(service.utfør(testkaller("checker"), id))
         assertEquals(LagretBestilling.Bestillingsstatus.GODKJENT, resultat.data.first.status)
         assertEquals(Utførelse.IkkeStartet, resultat.data.first.utførelse)
-        verify(exactly = 1) { miljøbestillinger.endreStatusHvisUendret(b, LagretBestilling.Bestillingsstatus.GODKJENT, "checker", any()) }
-        verify(exactly = 1) { logs.opprettLogg(id, any(), Bestillingshendelse.GODKJENT, b.bestillingsdigest, any(), null) }
+        verify(miljøbestillinger, times(1)).endreStatusHvisUendret(eq(b), eq(LagretBestilling.Bestillingsstatus.GODKJENT), eq("checker"), any())
+        verify(logs, times(1)).opprettLogg(eq(id), any(), eq(Bestillingshendelse.GODKJENT), eq(b.bestillingsdigest), any(), isNull())
     }
 }

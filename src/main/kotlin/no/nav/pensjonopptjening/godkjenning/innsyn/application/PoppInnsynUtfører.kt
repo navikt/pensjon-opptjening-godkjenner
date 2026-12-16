@@ -30,7 +30,7 @@ class PoppInnsynUtfører(
     fun utfør(
         kaller: Kaller,
         funksjon: Innsynsfunksjon,
-        subjekt: InnsynsSubjekt,
+        subjekt: InnsynsSubjekt? = null,
         begrunnelse: Begrunnelse? = null,
         erVellykket: (JsonNode) -> Boolean = { true },
         kall: (PoppKlient, Mål) -> PoppSvar,

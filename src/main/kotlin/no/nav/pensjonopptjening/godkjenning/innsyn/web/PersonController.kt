@@ -2,7 +2,6 @@ package no.nav.pensjonopptjening.godkjenning.innsyn.web
 
 import com.fasterxml.jackson.annotation.JsonValue
 import jakarta.validation.Valid
-import jakarta.validation.constraints.Pattern
 import no.nav.pensjonopptjening.godkjenning.innsyn.application.PoppInnsynUtfall
 import no.nav.pensjonopptjening.godkjenning.innsyn.application.PoppInnsynUtfører
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjekt
@@ -34,7 +33,7 @@ class PersonController(
         kaller: Kaller,
         @Valid @RequestBody request: PersonSokRequest,
     ): ResponseEntity<out PoppInnsynSvar> {
-        val fnr = FnrValue.fra(request.fnr)
+        val fnr = request.fnr
         return utfører.utfør(
             kaller = kaller,
             funksjon = Innsynsfunksjon.PERSON_SOK,
@@ -61,7 +60,7 @@ class PersonController(
 }
 
 data class PersonSokRequest(
-    @field:Pattern(regexp = "[0-9]{11}") val fnr: String,
+    val fnr: FnrValue,
 )
 
 sealed interface PoppInnsynSvar {

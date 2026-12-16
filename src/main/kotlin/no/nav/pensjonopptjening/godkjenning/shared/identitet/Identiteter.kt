@@ -1,5 +1,8 @@
 package no.nav.pensjonopptjening.godkjenning.shared.identitet
 
+import com.fasterxml.jackson.annotation.JsonCreator
+import tools.jackson.databind.JsonNode
+
 @JvmInline
 value class Navident private constructor(val value: String) {
     companion object {
@@ -13,12 +16,23 @@ value class Navident private constructor(val value: String) {
 
 @JvmInline
 value class FnrValue private constructor(val value: String) {
+    init {
+        require(format.matches(value)) { "Ugyldig FNR" }
+    }
+
     companion object {
         private val format = Regex("[0-9]{11}")
 
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun fraJson(json: JsonNode): FnrValue {
+            require(json.isString) { "FNR må være en JSON-streng" }
+            return FnrValue(json.asString())
+        }
+
         fun fraUtrimmetEllerNull(raw: String): FnrValue? = raw.takeIf(format::matches)?.let(::FnrValue)
 
-        fun fra(raw: String): FnrValue = requireNotNull(fraUtrimmetEllerNull(raw.trim())) { "Ugyldig FNR" }
+        fun fra(raw: String): FnrValue = FnrValue(raw.trim())
     }
 }
 

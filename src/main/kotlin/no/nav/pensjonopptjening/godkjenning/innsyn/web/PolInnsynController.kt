@@ -2,7 +2,6 @@ package no.nav.pensjonopptjening.godkjenning.innsyn.web
 
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
-import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size
 import no.nav.pensjonopptjening.godkjenning.innsyn.application.PolInnsynForespørsel
@@ -35,7 +34,7 @@ class PolInnsynController(
         val forespørsel = PolInnsynForespørsel(
             personId = PoppPersonIdValue.fra(request.personId.toString()),
             begrunnelse = Begrunnelse.fra(request.begrunnelse),
-            oppgittFnr = FnrValue.fra(request.fnr),
+            oppgittFnr = request.fnr,
         )
 
         return when (val utfall = uttrekk.hent(kaller, forespørsel)) {
@@ -56,7 +55,7 @@ class PolInnsynController(
 data class PolInnsynRequest(
     @field:Positive val personId: Long,
     @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
-    @field:Pattern(regexp = "[0-9]{11}") val fnr: String,
+    val fnr: FnrValue,
 )
 
 sealed interface PolInnsynSvar {

@@ -40,7 +40,7 @@ class StandardBestillingsutfører(
         val bestilling = krav.bestilling
         val kall = bestilling.kall.validert
         val mål = velgMål(målkatalog.forMiljø(bestilling.opphav.miljø), kall.mottaker)
-        val referanse = Bestillingsreferanse(bestilling.id, bestilling.bestillingsdigest.value)
+        val referanse = Bestillingsreferanse(bestilling.id, bestilling.bestillingsdigest.sha256)
 
         val statusCode = when (kall.mottaker) {
             Mottaker.POPP -> poppKlient.utførSkrivekall(

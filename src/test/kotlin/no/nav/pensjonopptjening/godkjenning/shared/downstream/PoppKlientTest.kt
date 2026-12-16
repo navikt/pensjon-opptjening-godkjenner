@@ -26,6 +26,7 @@ import no.nav.pensjonopptjening.godkjenning.shared.config.RestClientConfig
 import no.nav.pensjonopptjening.godkjenning.shared.http.QueryString
 import no.nav.pensjonopptjening.godkjenning.shared.http.RelativePath
 import no.nav.pensjonopptjening.godkjenning.shared.http.RequestBody
+import no.nav.pensjonopptjening.godkjenning.shared.domain.Sha256Digest
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.PoppPersonIdValue
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.KlientId
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Miljø
@@ -50,7 +51,7 @@ import tools.jackson.databind.json.JsonMapper
 class PoppKlientTest {
 
     private val mål = Mål("http://popp/popp/api", "dev-gcp.pensjonopptjening.popp-q2")
-    private val referanse = Bestillingsreferanse(42L, "a".repeat(64))
+    private val referanse = Bestillingsreferanse(42L, Sha256Digest("a".repeat(64)))
     private val tokenkilde = mockk<Tokenkilde>()
     private val restClientBuilder = RestClientConfig().restClient().mutate()
     private val server = MockRestServiceServer.bindTo(restClientBuilder).build()
@@ -72,7 +73,7 @@ class PoppKlientTest {
             .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer popp-token"))
             .andExpect(header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE))
             .andExpect(header("Nav-Godkjenning-Id", referanse.bestillingId.toString()))
-            .andExpect(header("Nav-Godkjenning-Digest", referanse.digest))
+            .andExpect(header("Nav-Godkjenning-Digest", referanse.digest.value))
             .andExpect(content().bytes(body))
             .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON).body("accepted"))
         val response = klient.utførSkrivekall(

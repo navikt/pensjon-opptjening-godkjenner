@@ -203,9 +203,75 @@ class PersonOgPgiHttpTest {
         assertEquals("UKJENT_FEIL", statusRad["feilarsak"])
     }
 
+    @Test
+    fun `PGI-liste og hendelse håndterer JSON-array og ressurssubjekt og avviser negativt sekvensnummer`() {
+        kilder.stubFor(get(urlEqualTo("/pgi/feilet/list")).willReturn(okJson("""[{"id":1},{"id":2}]""")))
+        kilder.stubFor(get(urlEqualTo("/pgi/sekvensnummer/hent-hendelse?sekvensnummer=99")).willReturn(okJson("""{"sekvensnummer":99}""")))
+
+        val liste = send("GET", "/api/pgi/feilet")
+        assertEquals(200, liste.statusCode())
+        assertEquals(2, objectMapper.readTree(liste.body()).size())
+        val listeRad = hentEnesteInnsynslogg()
+        assertEquals("PGI_FEILET_LIST", listeRad["funksjon"])
+        assertNull(listeRad["subjekt_type"])
+        assertEquals("FULLFORT", listeRad["status"])
+
+        jdbc.tømInnsynsloggUtenKaskade()
+        val hendelse = send("GET", "/api/pgi/hendelse?sekvensnummer=99")
+        assertEquals(200, hendelse.statusCode())
+        val hendelseRad = hentEnesteInnsynslogg()
+        assertEquals("PGI_HENDELSE_HENT", hendelseRad["funksjon"])
+        assertEquals("RESSURS", hendelseRad["subjekt_type"])
+        assertEquals("99", hendelseRad["subjekt"])
+        assertEquals("PGI_HENDELSE", hendelseRad["subjekt_ressurstype"])
+        assertEquals("FULLFORT", hendelseRad["status"])
+
+        jdbc.tømInnsynsloggUtenKaskade()
+        val ugyldig = send("GET", "/api/pgi/hendelse?sekvensnummer=-1")
+        assertEquals(400, ugyldig.statusCode())
+        assertEquals(0, jdbc.antallInnsynslogger())
+    }
+
+    @Test
+    fun `PGI-driftsendringer og handlingsutførelse kaller POPP med begrunnelse og logger utfall`() {
+        kilder.stubFor(
+            post(urlEqualTo("/pgi/sekvensnummer/sett"))
+                .withRequestBody(equalToJson("""{"dato":"2026-01-15"}"""))
+                .willReturn(okJson("""{"sekvensnummer":123}""")),
+        )
+        kilder.stubFor(
+            post(urlEqualTo("/pgi-synkronisering/oppfolging/handling/utfor"))
+                .withRequestBody(equalToJson("""{"oppfolgingId":7,"handling":"RETRY","informasjon":"ekstra"}"""))
+                .willReturn(okJson("""{"suksess":false,"informasjon":"feil"}""")),
+        )
+
+        val sett = send("POST", "/api/pgi/sekvensnummer/sett", """{"dato":"2026-01-15","begrunnelse":"sak-10"}""")
+        assertEquals(200, sett.statusCode())
+        val settRad = hentEnesteInnsynslogg()
+        assertEquals("PGI_SEKVENSNUMMER_SETT", settRad["funksjon"])
+        assertEquals("sak-10", settRad["begrunnelse"])
+        assertNull(settRad["subjekt_type"])
+        assertEquals("FULLFORT", settRad["status"])
+
+        jdbc.tømInnsynsloggUtenKaskade()
+        val handling = send(
+            "POST",
+            "/api/pgi/synkronisering/oppfolging/handling/utfor",
+            """{"oppfolgingId":7,"handling":"RETRY","begrunnelse":"sak-11","informasjon":"ekstra"}""",
+        )
+        assertEquals(200, handling.statusCode())
+        val handlingRad = hentEnesteInnsynslogg()
+        assertEquals("PGI_OPPFOLGING_UTFOR_HANDLING", handlingRad["funksjon"])
+        assertEquals("RESSURS", handlingRad["subjekt_type"])
+        assertEquals("7", handlingRad["subjekt"])
+        assertEquals("PGI_OPPFOLGING", handlingRad["subjekt_ressurstype"])
+        assertEquals("FEILET", handlingRad["status"])
+        assertEquals("UKJENT_FEIL", handlingRad["feilarsak"])
+    }
+
     private fun hentEnesteInnsynslogg(): Map<String, Any?> =
         jdbc.queryForMap(
-            "SELECT funksjon, subjekt_type, subjekt, begrunnelse, status, feilarsak, avsluttet_at FROM innsynslogg",
+            "SELECT funksjon, subjekt_type, subjekt, subjekt_ressurstype, begrunnelse, status, feilarsak, avsluttet_at FROM innsynslogg",
         )
 
     private fun send(metode: String, path: String, body: String? = null): HttpResponse<String> {

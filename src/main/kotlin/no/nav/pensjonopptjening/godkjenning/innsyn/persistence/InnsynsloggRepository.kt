@@ -42,7 +42,7 @@ class InnsynsloggRepository(
         parametere: Map<String, String> = emptyMap(),
     ): RegistrertKall {
         val kallId = UUID.randomUUID().toString()
-        val (subjektType, subjektVerdi) = subjekt.tilKolonner()
+        val [subjektType, subjektVerdi] = subjekt.tilKolonner()
         val logg = requireNotNull(
             jdbc.queryForObject(
                 """
@@ -70,7 +70,7 @@ class InnsynsloggRepository(
                 ON CONFLICT ON CONSTRAINT uq_innsynslogg_handling DO UPDATE
                 SET kall = innsynslogg.kall || EXCLUDED.kall,
                     begrunnelse = COALESCE(innsynslogg.begrunnelse, EXCLUDED.begrunnelse),
-                    oppdatert_at = statement_timestamp()
+                    oppdatert_at = GREATEST(innsynslogg.oppdatert_at, statement_timestamp())
                 RETURNING *
                 """.trimIndent(),
                 MapSqlParameterSource(
@@ -117,7 +117,7 @@ class InnsynsloggRepository(
                     )
                     FROM jsonb_array_elements(kall) WITH ORDINALITY AS t(elem, idx)
                 ),
-                oppdatert_at = statement_timestamp()
+                oppdatert_at = GREATEST(innsynslogg.oppdatert_at, statement_timestamp())
             WHERE id = :id
               AND EXISTS (
                   SELECT 1

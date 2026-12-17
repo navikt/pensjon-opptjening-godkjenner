@@ -5,6 +5,9 @@ package no.nav.pensjonopptjening.godkjenning.innsyn.persistence
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -88,6 +91,43 @@ class InnsynsloggRoundTripTest {
         begrunnelse = null,
         forventetType = null,
     )
+
+    @Test
+    fun `parallelle PGI-kall kan registreres og fullføres selv om handlingsraden har et nyere tidspunkt`() {
+        val handlingId = UUID.randomUUID().toString()
+        val opphav = Opphav(Miljø.Q2, KlientId(UUID.randomUUID()))
+        val aktør = Navident.fra("audit-user")
+        fun registrer(funksjon: Innsynsfunksjon) =
+            repository.registrerKallIntensjon(handlingId, opphav, aktør, funksjon, null, null)
+
+        val første = registrer(Innsynsfunksjon.PGI_STATUS)
+        val id = første.logg.id
+        val nyereTidspunkt = første.logg.oppdatertAt.plusSeconds(60)
+        jdbc.update(
+            "UPDATE innsynslogg SET oppdatert_at = :tid WHERE id = :id",
+            mapOf("tid" to java.sql.Timestamp.from(nyereTidspunkt), "id" to id),
+        )
+
+        val funksjoner = listOf(Innsynsfunksjon.PGI_FEILET_LIST, Innsynsfunksjon.PGI_FEILET_HANDLING_LIST)
+        val start = CyclicBarrier(funksjoner.size)
+        Executors.newFixedThreadPool(funksjoner.size).use { pool ->
+            val resultater = funksjoner.map { funksjon ->
+                pool.submit {
+                    start.await(5, TimeUnit.SECONDS)
+                    val kall = registrer(funksjon)
+                    assertEquals(id, kall.logg.id)
+                    assertNotNull(repository.markerKallFullført(id, kall.kallId))
+                }
+            }
+            resultater.forEach { it.get(10, TimeUnit.SECONDS) }
+        }
+
+        val logg = assertNotNull(repository.markerKallFullført(id, første.kallId))
+        assertEquals(nyereTidspunkt, logg.oppdatertAt)
+        assertEquals(3, logg.kall.size)
+        assertEquals(funksjoner.toSet() + Innsynsfunksjon.PGI_STATUS, logg.kall.map { it.funksjon }.toSet())
+        logg.kall.forEach { assertIs<Innsynsutfall.Fullført>(it.utfall) }
+    }
 
     @Test
     fun `flere kall med samme handlingId samles på én rad og kan avsluttes uavhengig mens trigger blokkerer tukling`() {

@@ -32,6 +32,7 @@ class InntektController(
             kaller = kaller,
             funksjon = Innsynsfunksjon.INNTEKT_HENT,
             subjekt = InnsynsSubjekt.Fnr(fnr),
+            parametere = mapOf("ar" to request.ar.value.toString()),
         ) { popp, mål ->
             val svar = popp.postJson(mål, "/inntekt/hentgrunnlag", mapOf("fnr" to fnr.value, "fomAr" to request.ar.value, "tomAr" to request.ar.value))
             if (svar is PoppSvar.Ok && svar.json.get("inntekter")?.isArray != true) PoppSvar.UgyldigSvar else svar

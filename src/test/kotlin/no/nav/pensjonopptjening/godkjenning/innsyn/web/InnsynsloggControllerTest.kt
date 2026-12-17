@@ -9,7 +9,6 @@ import java.net.http.HttpResponse
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import no.nav.pensjonopptjening.godkjenning.innsyn.antallInnsynslogger
-import no.nav.pensjonopptjening.godkjenning.innsyn.enesteInnsynsressurstype
 import no.nav.pensjonopptjening.godkjenning.innsyn.enesteInnsynssubjekt
 import no.nav.pensjonopptjening.godkjenning.innsyn.enesteInnsynssubjekttype
 import no.nav.pensjonopptjening.godkjenning.innsyn.tømInnsynslogg
@@ -65,7 +64,6 @@ class InnsynsloggControllerTest {
         assertTrue(response.body().contains("\"status\":\"INTENSJON\""))
         assertEquals("PERSON_ID", jdbc.enesteInnsynssubjekttype())
         assertEquals("26492518", jdbc.enesteInnsynssubjekt())
-        assertEquals(null, jdbc.enesteInnsynsressurstype())
 
         val id = Regex("\"id\":\"(\\d+)\"").find(response.body())!!.groupValues[1]
         val fullført = patchPath("/api/godkjenning/innsyn/$id", """{"status":"FULLFORT"}""")
@@ -116,9 +114,8 @@ class InnsynsloggControllerTest {
         )
 
         assertEquals(201, response.statusCode(), response.body())
-        assertEquals("RESSURS", jdbc.enesteInnsynssubjekttype())
+        assertEquals("PGI", jdbc.enesteInnsynssubjekttype())
         assertEquals("jobb-42", jdbc.enesteInnsynssubjekt())
-        assertEquals("PGI", jdbc.enesteInnsynsressurstype())
     }
 
     @Test

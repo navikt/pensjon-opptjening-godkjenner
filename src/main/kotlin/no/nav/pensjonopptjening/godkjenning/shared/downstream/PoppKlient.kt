@@ -83,12 +83,18 @@ class PoppKlient(
             accept = listOf(MediaType.APPLICATION_JSON)
             setBearerAuth(tokenkilde.brukertoken(mål))
         }
-        return lesJsonSvar(mål.baseUrl) {
-            restClient.get()
+        return utførKall(mål.baseUrl) {
+            val json = restClient.get()
                 .uri(url(mål, sti))
                 .headers { it.addAll(headers) }
                 .retrieve()
                 .body<String>()
+            if (json.isNullOrBlank()) {
+                log.warn("POPP returnerte tom respons (${mål.baseUrl})")
+                PoppSvar.UgyldigSvar
+            } else {
+                PoppSvar.Ok(objectMapper.readTree(json))
+            }
         }
     }
 
@@ -99,37 +105,47 @@ class PoppKlient(
             setBearerAuth(tokenkilde.brukertoken(mål))
         }
         val payload = objectMapper.writeValueAsString(body)
-        return lesJsonSvar(mål.baseUrl) {
-            restClient.post()
+        return utførKall(mål.baseUrl) {
+            val json = restClient.post()
                 .uri(url(mål, sti))
                 .headers { it.addAll(headers) }
                 .body(payload)
                 .retrieve()
                 .body<String>()
+            if (json.isNullOrBlank()) {
+                log.warn("POPP returnerte tom respons (${mål.baseUrl})")
+                PoppSvar.UgyldigSvar
+            } else {
+                PoppSvar.Ok(objectMapper.readTree(json))
+            }
         }
     }
 
-    private fun lesJsonSvar(baseUrl: String, kall: () -> String?): PoppSvar {
-        val body = try {
-            kall()
-        } catch (e: HttpStatusCodeException) {
-            log.error("POPP svarte med HTTP ${e.statusCode.value()} ($baseUrl)", e)
-            return PoppSvar.HttpFeil(e.statusCode, lesFeilmelding(e.responseBodyAsString))
-        } catch (e: RestClientException) {
-            log.error("Kall mot POPP feilet ($baseUrl)", e)
-            return PoppSvar.Utilgjengelig
+    fun slett(mål: Mål, sti: String): PoppSvar {
+        val headers = HttpHeaders().apply {
+            setBearerAuth(tokenkilde.brukertoken(mål))
         }
+        return utførKall(mål.baseUrl) {
+            restClient.delete()
+                .uri(url(mål, sti))
+                .headers { it.addAll(headers) }
+                .retrieve()
+                .toBodilessEntity()
+            PoppSvar.Ok(objectMapper.nullNode())
+        }
+    }
 
-        if (body.isNullOrBlank()) {
-            log.warn("POPP returnerte tom respons ($baseUrl)")
-            return PoppSvar.UgyldigSvar
-        }
-        return try {
-            PoppSvar.Ok(objectMapper.readTree(body))
-        } catch (e: JacksonException) {
-            log.error("POPP returnerte ugyldig JSON ($baseUrl)", e)
-            PoppSvar.UgyldigSvar
-        }
+    private fun utførKall(baseUrl: String, kall: () -> PoppSvar): PoppSvar = try {
+        kall()
+    } catch (e: HttpStatusCodeException) {
+        log.error("POPP svarte med HTTP ${e.statusCode.value()} ($baseUrl)", e)
+        PoppSvar.HttpFeil(e.statusCode, lesFeilmelding(e.responseBodyAsString))
+    } catch (e: RestClientException) {
+        log.error("Kall mot POPP feilet ($baseUrl)", e)
+        PoppSvar.Utilgjengelig
+    } catch (e: JacksonException) {
+        log.error("POPP returnerte ugyldig JSON ($baseUrl)", e)
+        PoppSvar.UgyldigSvar
     }
 
     private fun lesFeilmelding(rawBody: String): String? {

@@ -24,7 +24,18 @@ class KallerArgumentResolver(private val kontekst: Kallerkontekst) : HandlerMeth
         webRequest: NativeWebRequest,
         binderFactory: WebDataBinderFactory?,
     ): Any = when (parameter.parameterType) {
-        Kaller::class.java -> kontekst.krevKaller()
+        Kaller::class.java -> kontekst.krevKaller().copy(
+            handlingId = gyldigHandlingId(webRequest.getHeader(HANDLING_ID_HEADER)),
+        )
+
         else -> kontekst.krevOpphav()
+    }
+
+    companion object {
+        const val HANDLING_ID_HEADER = "Nav-Handling-Id"
+        private val GYLDIG_ID = Regex("^[A-Za-z0-9._:-]{1,100}$")
+
+        private fun gyldigHandlingId(rå: String?): String? =
+            rå?.trim()?.takeIf(GYLDIG_ID::matches)
     }
 }

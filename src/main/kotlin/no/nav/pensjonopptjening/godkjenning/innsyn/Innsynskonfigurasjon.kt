@@ -9,11 +9,13 @@ import no.nav.pensjonopptjening.godkjenning.shared.downstream.PoppKlient
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations
+import tools.jackson.databind.ObjectMapper
 
 @Configuration(proxyBeanMethods = false)
 class Innsynskonfigurasjon {
     @Bean
-    fun innsynsloggRepository(jdbc: NamedParameterJdbcOperations) = InnsynsloggRepository(jdbc)
+    fun innsynsloggRepository(jdbc: NamedParameterJdbcOperations, objectMapper: ObjectMapper) =
+        InnsynsloggRepository(jdbc, objectMapper)
 
     @Bean
     fun polInnsynUttrekk(

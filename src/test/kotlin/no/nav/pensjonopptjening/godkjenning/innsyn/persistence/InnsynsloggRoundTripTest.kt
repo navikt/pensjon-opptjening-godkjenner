@@ -2,19 +2,20 @@
 
 package no.nav.pensjonopptjening.godkjenning.innsyn.persistence
 
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjekt
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfeilårsak
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfunksjon
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsstatus
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsutfall
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.KorrelasjonsId
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.RessursId
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Ressurstype
 import no.nav.pensjonopptjening.godkjenning.innsyn.enesteInnsynssubjekttype
@@ -73,11 +74,11 @@ class InnsynsloggRoundTripTest {
     )
 
     @Test
-    fun `innsyn med ressurs som subjekt lagres som RESSURS og leses tilbake uendret`() = roundTrip(
+    fun `innsyn med ressurs som subjekt lagres med ressurstypen som subjekttype og leses tilbake uendret`() = roundTrip(
         funksjon = Innsynsfunksjon.fra("hent teknisk"),
         subjekt = InnsynsSubjekt.Ressurs(Ressurstype.fra("PGI"), RessursId.fra("jobb-42")),
         begrunnelse = null,
-        forventetType = "RESSURS",
+        forventetType = "PGI",
     )
 
     @Test
@@ -89,81 +90,54 @@ class InnsynsloggRoundTripTest {
     )
 
     @Test
-    fun `intensjon kan oppdateres én gang til FULLFORT av samme opphav og aktør og er deretter låst`() {
+    fun `flere kall med samme handlingId samles på én rad og kan avsluttes uavhengig mens trigger blokkerer tukling`() {
         val klientId = UUID.randomUUID()
         val opphav = Opphav(Miljø.Q2, KlientId(klientId))
         val aktør = Navident.fra("audit-user")
-        val intensjon = repository.lagreIntensjon(
-            actor = aktør,
-            funksjon = Innsynsfunksjon.POL_INNSYN,
-            subjekt = InnsynsSubjekt.PoppPersonId(PoppPersonIdValue.fra("42")),
-            begrunnelse = Begrunnelse.fra("test av POL-innsyn"),
-            korrelasjonsId = KorrelasjonsId.fra("pol-test"),
+        val handlingId = "handling-${UUID.randomUUID()}"
+
+        val første = repository.registrerKallIntensjon(
+            handlingId = handlingId,
             kilde = opphav,
-        )
-        assertEquals(Innsynsutfall.Intensjon, intensjon.utfall)
-
-        assertNull(repository.markerFullført(Opphav(Miljø.Q1, KlientId(klientId)), aktør, intensjon.id))
-        assertNull(repository.markerFullført(opphav, Navident.fra("annen-bruker"), intensjon.id))
-
-        val fullført = requireNotNull(repository.markerFullført(opphav, aktør, intensjon.id))
-        assertEquals(intensjon.id, fullført.id)
-        val utfall = assertIs<Innsynsutfall.Fullført>(fullført.utfall)
-        assertNotNull(utfall.avsluttetAt)
-        assertNull(repository.markerFullført(opphav, aktør, intensjon.id))
-
-        val rad = jdbc.jdbcOperations.queryForMap("SELECT miljo, avsender_klient_id, subjekt, status FROM innsynslogg")
-        assertEquals("Q2", rad["miljo"])
-        assertEquals(klientId, rad["avsender_klient_id"])
-        assertEquals("42", rad["subjekt"])
-        assertEquals("FULLFORT", rad["status"])
-
-        val now = fullført.registrertAt
-        assertEquals(
-            fullført.id,
-            repository.finn(Miljø.Q2, now.minusSeconds(1), now.plusSeconds(1), null, null, null, Innsynsstatus.FULLFORT, 10).single().id,
-        )
-        assertEquals(fullført, repository.finnVedId(Miljø.Q2, fullført.id))
-        assertEquals(null, repository.finnVedId(Miljø.Q1, fullført.id))
-        assertEquals(emptyList(), repository.finn(Miljø.Q1, now.minusSeconds(1), now.plusSeconds(1), null, null, null, null, 10))
-
-        assertFailsWith<DataAccessException> {
-            jdbc.update("UPDATE innsynslogg SET status = 'FEILET', feilarsak = 'IDENTITETSAVVIK' WHERE id = :id", mapOf("id" to fullført.id))
-        }
-        assertFailsWith<DataAccessException> {
-            jdbc.update("DELETE FROM innsynslogg WHERE id = :id", mapOf("id" to fullført.id))
-        }
-    }
-
-    @Test
-    fun `intensjon kan oppdateres én gang til FEILET og trigger avviser endring av identitetsfelter`() {
-        val opphav = Opphav(Miljø.Q2, KlientId(UUID.randomUUID()))
-        val aktør = Navident.fra("audit-user")
-        val intensjon = repository.lagreIntensjon(
             actor = aktør,
-            funksjon = Innsynsfunksjon.POL_INNSYN,
-            subjekt = InnsynsSubjekt.PoppPersonId(PoppPersonIdValue.fra("42")),
-            begrunnelse = Begrunnelse.fra("test av POL-innsyn"),
-            korrelasjonsId = KorrelasjonsId.fra("pol-feil"),
+            funksjon = Innsynsfunksjon.PGI_STATUS,
+            subjekt = null,
+            begrunnelse = null,
+        )
+        val andre = repository.registrerKallIntensjon(
+            handlingId = handlingId,
             kilde = opphav,
+            actor = aktør,
+            funksjon = Innsynsfunksjon.PGI_FEILET_LIST,
+            subjekt = null,
+            begrunnelse = null,
         )
 
+        assertEquals(første.logg.id, andre.logg.id)
+        assertEquals(2, andre.logg.kall.size)
+
+        val etterFørste = requireNotNull(repository.markerKallFullført(første.logg.id, første.kallId))
+        assertIs<Innsynsutfall.Fullført>(etterFørste.kall[0].utfall)
+        assertEquals(Innsynsutfall.Intensjon, etterFørste.kall[1].utfall)
+
+        val etterAndre = requireNotNull(repository.markerKallFeilet(andre.logg.id, andre.kallId, Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL))
+        assertIs<Innsynsutfall.Fullført>(etterAndre.kall[0].utfall)
+        val feil = assertIs<Innsynsutfall.Feilet>(etterAndre.kall[1].utfall)
+        assertEquals(Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL, feil.årsak)
+        assertNotNull(feil.avsluttetAt)
+
+        // Gjentatt avslutning av samme kallId avvises
+        assertNull(repository.markerKallFullført(første.logg.id, første.kallId))
+
+        // Trigger avviser sletting og fjerning/endring av eksisterende kall eller grunnfelter
         assertFailsWith<DataAccessException> {
-            jdbc.update(
-                "UPDATE innsynslogg SET aktor = 'annen', status = 'FULLFORT', avsluttet_at = now() WHERE id = :id",
-                mapOf("id" to intensjon.id),
-            )
+            jdbc.update("DELETE FROM innsynslogg WHERE id = :id", mapOf("id" to første.logg.id))
         }
-
-        val feilet = requireNotNull(repository.markerFeilet(opphav, aktør, intensjon.id, Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL))
-        val utfall = assertIs<Innsynsutfall.Feilet>(feilet.utfall)
-        assertEquals(Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL, utfall.årsak)
-
         assertFailsWith<DataAccessException> {
-            jdbc.update(
-                "UPDATE innsynslogg SET status = 'FULLFORT', feilarsak = NULL WHERE id = :id",
-                mapOf("id" to feilet.id),
-            )
+            jdbc.update("UPDATE innsynslogg SET kall = '[]'::jsonb WHERE id = :id", mapOf("id" to første.logg.id))
+        }
+        assertFailsWith<DataAccessException> {
+            jdbc.update("UPDATE innsynslogg SET aktor = 'annen' WHERE id = :id", mapOf("id" to første.logg.id))
         }
     }
 
@@ -175,19 +149,19 @@ class InnsynsloggRoundTripTest {
         jdbc.lagreHistoriskInnsynUtenSubjektIQ2(andre)
 
         val rader = repository.finn(Miljø.Q2, andre.minusSeconds(1), andre.plusSeconds(1), null, null, null, null, 10)
-        assertEquals(andre, rader.single().registrertAt)
+        assertEquals(andre, rader.single().startetAt)
         assertEquals(
             setOf(forste, andre),
             repository.finn(Miljø.Q2, forste.minusSeconds(1), andre.plusSeconds(1), null, null, null, null, 10)
-                .map { it.registrertAt }.toSet(),
+                .map { it.startetAt }.toSet(),
         )
     }
 
     @Test
     fun `PostgreSQL avviser innsynsrad uten avsenderklient`() {
         val manglerAvsender = """
-            INSERT INTO innsynslogg(aktor, funksjon, korrelasjons_id, status, registrert_at, miljo)
-            VALUES ('audit-user', 'test', 'innsyn-test', 'INTENSJON', now(), 'Q2')
+            INSERT INTO innsynslogg(handling_id, miljo, aktor, startet_at, oppdatert_at, kall)
+            VALUES ('h-1', 'Q2', 'audit-user', now(), now(), '[]'::jsonb)
         """.trimIndent()
         assertFailsWith<DataIntegrityViolationException> {
             jdbc.jdbcOperations.update(manglerAvsender)
@@ -203,25 +177,26 @@ class InnsynsloggRoundTripTest {
     ) {
         val opphav = Opphav(Miljø.Q2, KlientId(UUID.randomUUID()))
         val aktør = Navident.fra("audit-user")
-        val intensjon = repository.lagreIntensjon(
+        val registrert = repository.registrerKallIntensjon(
+            handlingId = "roundtrip-${UUID.randomUUID()}",
+            kilde = opphav,
             actor = aktør,
             funksjon = funksjon,
             subjekt = subjekt,
             begrunnelse = begrunnelse,
-            korrelasjonsId = KorrelasjonsId.fra("roundtrip-${UUID.randomUUID()}"),
-            kilde = opphav,
         )
         assertEquals(forventetType, jdbc.enesteInnsynssubjekttype())
-        assertEquals(Innsynsutfall.Intensjon, intensjon.utfall)
+        assertEquals(Innsynsutfall.Intensjon, registrert.logg.kall.single().utfall)
 
-        val lagret = requireNotNull(repository.markerFullført(opphav, aktør, intensjon.id))
-        assertIs<Innsynsutfall.Fullført>(lagret.utfall)
-        val tidspunkt = lagret.registrertAt
+        val lagret = requireNotNull(repository.markerKallFullført(registrert.logg.id, registrert.kallId))
+        val kall = lagret.kall.single()
+        assertIs<Innsynsutfall.Fullført>(kall.utfall)
+        val tidspunkt = lagret.startetAt
         val loaded = repository.finn(Miljø.Q2, tidspunkt.minusSeconds(1), tidspunkt.plusSeconds(1), "audit-user", null, null, null, 10).single()
-        assertEquals(funksjon, loaded.funksjon)
+        assertEquals(funksjon, loaded.kall.single().funksjon)
         assertEquals(subjekt, loaded.subjekt)
         assertEquals(begrunnelse, loaded.begrunnelse)
-        assertEquals(tidspunkt, loaded.registrertAt)
-        assertEquals(lagret.utfall, loaded.utfall)
+        assertEquals(tidspunkt, loaded.startetAt)
+        assertEquals(kall.utfall, loaded.kall.single().utfall)
     }
 }

@@ -5,7 +5,11 @@ import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 import no.nav.security.token.support.spring.SpringTokenValidationContextHolder
 
 /** Holder brukeridentiteten sammen med opphavet, slik at brukstilfellet ikke må sette sammen disse fra separate kilder. */
-data class Kaller(val actor: Navident, val opphav: Opphav)
+data class Kaller(
+    val actor: Navident,
+    val opphav: Opphav,
+    val handlingId: String? = null,
+)
 
 sealed interface Kallerutfall<out T> {
     data class Funnet<T>(val verdi: T) : Kallerutfall<T>

@@ -22,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import no.nav.pensjonopptjening.godkjenning.innsyn.antallInnsynslogger
+import no.nav.pensjonopptjening.godkjenning.innsyn.hentEnesteInnsynskall
 import no.nav.pensjonopptjening.godkjenning.innsyn.tømInnsynsloggUtenKaskade
 import no.nav.pensjonopptjening.godkjenning.shared.test.Integrasjonstest
 import no.nav.pensjonopptjening.godkjenning.shared.test.TestMiljø
@@ -139,24 +140,24 @@ class PersonOgPgiHttpTest {
     }
 
     @Test
-    fun `PGI-henting med lagre false og success false logger FEILET og returnerer POPP-svaret`() {
-        kilder.stubFor(post(urlEqualTo("/pgi/hent/inntektsar")).willReturn(okJson("""{"success":false,"feil":"Fant ikke inntekt"}""")))
+    fun `PGI-henting med lagre false og suksess false logger FULLFORT og returnerer POPP-svaret`() {
+        kilder.stubFor(post(urlEqualTo("/pgi/hent/inntektsar")).willReturn(okJson("""{"suksess":false,"feil":"Fant ikke inntekt"}""")))
 
         val respons = send("POST", "/api/pgi/hent", """{"fnr":"$FNR","ar":2024,"lagre":false,"begrunnelse":"sak-1"}""")
 
         assertEquals(200, respons.statusCode())
-        assertEquals(false, objectMapper.readTree(respons.body()).get("success").booleanValue())
+        assertEquals(false, objectMapper.readTree(respons.body()).get("suksess").booleanValue())
 
         val rad = hentEnesteInnsynslogg()
         assertEquals("PGI_HENT_KUN_LES", rad["funksjon"])
         assertEquals("sak-1", rad["begrunnelse"])
-        assertEquals("FEILET", rad["status"])
-        assertEquals("UKJENT_FEIL", rad["feilarsak"])
+        assertEquals("FULLFORT", rad["status"])
+        assertNull(rad["feilarsak"])
     }
 
     @Test
-    fun `PGI-henting med lagre true logger FULLFORT ved HTTP 200 uavhengig av success`() {
-        kilder.stubFor(post(urlEqualTo("/pgi/hent/inntektsar")).willReturn(okJson("""{"success":false,"lagret":false}""")))
+    fun `PGI-henting med lagre true logger FULLFORT ved HTTP 200 uavhengig av suksess`() {
+        kilder.stubFor(post(urlEqualTo("/pgi/hent/inntektsar")).willReturn(okJson("""{"suksess":false,"lagret":false}""")))
 
         val respons = send("POST", "/api/pgi/hent", """{"fnr":"$FNR","ar":2024,"lagre":true,"begrunnelse":"sak-2"}""")
 
@@ -183,24 +184,24 @@ class PersonOgPgiHttpTest {
     }
 
     @Test
-    fun `PGI-oppfølging og feilstatus markerer FEILET når POPP svarer med suksess eller success false`() {
+    fun `PGI-oppfølging og feilstatus logger FULLFORT og videreformidler POPP-svaret når POPP svarer 200 med suksess false`() {
         kilder.stubFor(post(urlEqualTo("/pgi-synkronisering/oppfolging/leggtil")).willReturn(okJson("""{"suksess":false}""")))
-        kilder.stubFor(post(urlEqualTo("/pgi/feilet/status")).willReturn(okJson("""{"success":false}""")))
+        kilder.stubFor(post(urlEqualTo("/pgi/feilet/status")).willReturn(okJson("""{"suksess":false}""")))
 
         val oppfolging = send("POST", "/api/pgi/synkronisering/oppfolging/leggtil", """{"fnr":"$FNR","ar":2024,"begrunnelse":"sak-3"}""")
         assertEquals(200, oppfolging.statusCode())
         val oppfolgingRad = hentEnesteInnsynslogg()
         assertEquals("PGI_OPPFOLGING_LEGGTIL", oppfolgingRad["funksjon"])
-        assertEquals("FEILET", oppfolgingRad["status"])
-        assertEquals("UKJENT_FEIL", oppfolgingRad["feilarsak"])
+        assertEquals("FULLFORT", oppfolgingRad["status"])
+        assertNull(oppfolgingRad["feilarsak"])
 
         jdbc.tømInnsynsloggUtenKaskade()
         val status = send("POST", "/api/pgi/feilet/sett-status", """{"fnr":"$FNR","ar":2024,"status":"FALSK_ID","begrunnelse":"sak-4"}""")
         assertEquals(200, status.statusCode())
         val statusRad = hentEnesteInnsynslogg()
         assertEquals("PGI_FEILINFO_SETT_STATUS", statusRad["funksjon"])
-        assertEquals("FEILET", statusRad["status"])
-        assertEquals("UKJENT_FEIL", statusRad["feilarsak"])
+        assertEquals("FULLFORT", statusRad["status"])
+        assertNull(statusRad["feilarsak"])
     }
 
     @Test
@@ -221,9 +222,8 @@ class PersonOgPgiHttpTest {
         assertEquals(200, hendelse.statusCode())
         val hendelseRad = hentEnesteInnsynslogg()
         assertEquals("PGI_HENDELSE_HENT", hendelseRad["funksjon"])
-        assertEquals("RESSURS", hendelseRad["subjekt_type"])
+        assertEquals("PGI_HENDELSE", hendelseRad["subjekt_type"])
         assertEquals("99", hendelseRad["subjekt"])
-        assertEquals("PGI_HENDELSE", hendelseRad["subjekt_ressurstype"])
         assertEquals("FULLFORT", hendelseRad["status"])
 
         jdbc.tømInnsynsloggUtenKaskade()
@@ -262,22 +262,46 @@ class PersonOgPgiHttpTest {
         assertEquals(200, handling.statusCode())
         val handlingRad = hentEnesteInnsynslogg()
         assertEquals("PGI_OPPFOLGING_UTFOR_HANDLING", handlingRad["funksjon"])
-        assertEquals("RESSURS", handlingRad["subjekt_type"])
+        assertEquals("PGI_OPPFOLGING", handlingRad["subjekt_type"])
         assertEquals("7", handlingRad["subjekt"])
-        assertEquals("PGI_OPPFOLGING", handlingRad["subjekt_ressurstype"])
-        assertEquals("FEILET", handlingRad["status"])
-        assertEquals("UKJENT_FEIL", handlingRad["feilarsak"])
+        assertEquals("FULLFORT", handlingRad["status"])
+        assertNull(handlingRad["feilarsak"])
     }
 
-    private fun hentEnesteInnsynslogg(): Map<String, Any?> =
-        jdbc.queryForMap(
-            "SELECT funksjon, subjekt_type, subjekt, subjekt_ressurstype, begrunnelse, status, feilarsak, avsluttet_at FROM innsynslogg",
-        )
+    @Test
+    fun `flere endepunkter med samme Nav-Handling-Id samles i én handlingsrad og ny Nav-Handling-Id gir egen rad`() {
+        kilder.stubFor(get(urlEqualTo("/pgi/status")).willReturn(okJson("""{"status":"OK"}""")))
+        kilder.stubFor(get(urlEqualTo("/pgi/feilet/list")).willReturn(okJson("""[{"id":1}]""")))
+        kilder.stubFor(get(urlEqualTo("/pgi/feilet/handling")).willReturn(okJson("""{"handlinger":[]}""")))
 
-    private fun send(metode: String, path: String, body: String? = null): HttpResponse<String> {
-        val request = HttpRequest.newBuilder(URI("http://localhost:$port$path"))
+        val handling1 = "side-pgi-hent-1"
+        assertEquals(200, send("GET", "/api/pgi/status", handlingId = handling1).statusCode())
+        assertEquals(200, send("GET", "/api/pgi/feilet", handlingId = handling1).statusCode())
+        assertEquals(200, send("GET", "/api/pgi/feilet/handling", handlingId = handling1).statusCode())
+
+        assertEquals(1, jdbc.antallInnsynslogger())
+        val rad = jdbc.hentEnesteInnsynskall()
+        assertEquals(handling1, rad["handling_id"])
+        assertEquals(3, rad["antall_kall"])
+
+        val handling2 = "side-pgi-hent-2"
+        assertEquals(200, send("GET", "/api/pgi/status", handlingId = handling2).statusCode())
+        assertEquals(200, send("GET", "/api/pgi/feilet", handlingId = handling2).statusCode())
+        assertEquals(200, send("GET", "/api/pgi/feilet/handling", handlingId = handling2).statusCode())
+
+        assertEquals(2, jdbc.antallInnsynslogger())
+    }
+
+    private fun hentEnesteInnsynslogg(): Map<String, Any?> = jdbc.hentEnesteInnsynskall()
+
+    private fun send(metode: String, path: String, body: String? = null, handlingId: String? = null): HttpResponse<String> {
+        val builder = HttpRequest.newBuilder(URI("http://localhost:$port$path"))
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer ${token()}")
+        if (handlingId != null) {
+            builder.header("Nav-Handling-Id", handlingId)
+        }
+        val request = builder
             .method(metode, body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody())
             .build()
         return http.send(request, HttpResponse.BodyHandlers.ofString())

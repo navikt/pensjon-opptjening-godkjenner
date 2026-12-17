@@ -10,10 +10,10 @@ import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjekt
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjektType
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfeilårsak
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfunksjon
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynskall
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynslogg
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsstatus
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsutfall
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.KorrelasjonsId
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.RessursId
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Ressurstype
 import no.nav.pensjonopptjening.godkjenning.innsyn.persistence.InnsynsloggRepository
@@ -46,16 +46,18 @@ class InnsynsloggController(
         @Valid @RequestBody request: RegistrerInnsynRequest,
         @RequestHeader(name = "Nav-Call-Id", required = false) råNavCallId: String?,
     ): ResponseEntity<InnsynSvar.Registrert> {
-        val korrelasjonsId = NavCallId.fraHeader(råNavCallId)?.tilKorrelasjonsId() ?: KorrelasjonsId.fra(UUID.randomUUID().toString())
-        val logg = repository.lagreIntensjon(
+        val handlingId = kaller.handlingId
+            ?: NavCallId.fraHeader(råNavCallId)?.tilKorrelasjonsId()?.value
+            ?: UUID.randomUUID().toString()
+        val registrert = repository.registrerKallIntensjon(
+            handlingId = handlingId,
+            kilde = kaller.opphav,
             actor = kaller.actor,
             funksjon = Innsynsfunksjon.fra(request.funksjon),
             subjekt = request.subjekt?.tilDomene(),
             begrunnelse = request.begrunnelse?.trim()?.takeIf(String::isNotEmpty)?.let(Begrunnelse::fra),
-            korrelasjonsId = korrelasjonsId,
-            kilde = kaller.opphav,
         )
-        return ResponseEntity.status(HttpStatus.CREATED).body(InnsynSvar.Registrert(logg.toDto()))
+        return ResponseEntity.status(HttpStatus.CREATED).body(InnsynSvar.Registrert(registrert.logg.toDto()))
     }
 
     @PatchMapping("/{id}")
@@ -78,14 +80,14 @@ class InnsynsloggController(
         if (!eksisterende.actor.value.equals(kaller.actor.value, ignoreCase = true) || eksisterende.opphav != kaller.opphav) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(InnsynSvar.Feil("Bare aktøren som opprettet innsynet kan avslutte det"))
         }
-        if (eksisterende.utfall != Innsynsutfall.Intensjon) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(InnsynSvar.Feil("Innsynsloggen er allerede avsluttet"))
-        }
+        val åpentKall = eksisterende.kall.lastOrNull {
+            it.utfall == Innsynsutfall.Intensjon && (request.kallId == null || it.kallId == request.kallId)
+        } ?: return ResponseEntity.status(HttpStatus.CONFLICT).body(InnsynSvar.Feil("Innsynsloggen er allerede avsluttet"))
 
         val oppdatert = if (årsak == null) {
-            repository.markerFullført(kaller.opphav, kaller.actor, id)
+            repository.markerKallFullført(id, åpentKall.kallId)
         } else {
-            repository.markerFeilet(kaller.opphav, kaller.actor, id, årsak)
+            repository.markerKallFeilet(id, åpentKall.kallId, årsak)
         } ?: return ResponseEntity.status(HttpStatus.CONFLICT).body(InnsynSvar.Feil("Innsynsloggen er allerede avsluttet"))
 
         return ResponseEntity.ok(InnsynSvar.Detalj(oppdatert.toDto()))
@@ -130,22 +132,30 @@ class InnsynsloggController(
         return ResponseEntity.ok(InnsynsloggListe(logger.map { it.toDto() }))
     }
 
-    private fun Innsynslogg.toDto(): InnsynsloggDto {
-        val (avsluttetAt, feilårsak) = when (val u = utfall) {
+    private fun Innsynslogg.toDto(): InnsynsloggDto = InnsynsloggDto(
+        id = id.toString(),
+        handlingId = handlingId,
+        actor = actor.value,
+        subjekt = subjekt?.toDto(),
+        begrunnelse = begrunnelse?.value,
+        startetAt = startetAt,
+        oppdatertAt = oppdatertAt,
+        kall = kall.map { it.toDto() },
+    )
+
+    private fun Innsynskall.toDto(): InnsynskallDto {
+        val [avsluttetAt, feilårsak] = when (val u = utfall) {
             Innsynsutfall.Intensjon -> null to null
             is Innsynsutfall.Fullført -> u.avsluttetAt to null
             is Innsynsutfall.Feilet -> u.avsluttetAt to u.årsak.name
         }
-        return InnsynsloggDto(
-            id = id.toString(),
-            actor = actor.value,
+        return InnsynskallDto(
+            kallId = kallId,
             funksjon = funksjon.value,
             status = utfall.status.name,
-            subjekt = subjekt?.toDto(),
-            begrunnelse = begrunnelse?.value,
             feilarsak = feilårsak,
-            korrelasjonsId = korrelasjonsId.value,
-            registrertAt = registrertAt,
+            parametere = parametere,
+            startetAt = startetAt,
             avsluttetAt = avsluttetAt,
         )
     }
@@ -176,14 +186,22 @@ data class InnsynsloggListe(val innsynslogger: List<InnsynsloggDto>) {
 
 data class InnsynsloggDto(
     val id: String,
+    val handlingId: String,
     val actor: String,
-    val funksjon: String,
-    val status: String,
     val subjekt: InnsynsSubjektDto?,
     val begrunnelse: String?,
+    val startetAt: Instant,
+    val oppdatertAt: Instant,
+    val kall: List<InnsynskallDto>,
+)
+
+data class InnsynskallDto(
+    val kallId: String,
+    val funksjon: String,
+    val status: String,
     val feilarsak: String?,
-    val korrelasjonsId: String,
-    val registrertAt: Instant,
+    val parametere: Map<String, String>,
+    val startetAt: Instant,
     val avsluttetAt: Instant?,
 )
 
@@ -207,6 +225,7 @@ enum class AvsluttetInnsynsstatus {
 data class AvsluttInnsynRequest(
     val status: AvsluttetInnsynsstatus,
     val feilarsak: Innsynsfeilårsak? = null,
+    val kallId: String? = null,
 )
 
 data class InnsynsSubjektRequest(

@@ -4,7 +4,6 @@ import java.util.UUID
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjekt
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfeilårsak
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfunksjon
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.KorrelasjonsId
 import no.nav.pensjonopptjening.godkjenning.innsyn.persistence.InnsynsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.Mål
@@ -32,44 +31,46 @@ class PoppInnsynUtfører(
         funksjon: Innsynsfunksjon,
         subjekt: InnsynsSubjekt? = null,
         begrunnelse: Begrunnelse? = null,
-        erVellykket: (JsonNode) -> Boolean = { true },
+        parametere: Map<String, String> = emptyMap(),
         kall: (PoppKlient, Mål) -> PoppSvar,
     ): PoppInnsynUtfall {
         val poppMål = målkatalog.forMiljø(kaller.opphav.miljø).popp
-
-        val intensjon = innsynsloggRepository.lagreIntensjon(
+        val handlingId = kaller.handlingId ?: UUID.randomUUID().toString()
+        val registrert = innsynsloggRepository.registrerKallIntensjon(
+            handlingId = handlingId,
+            kilde = kaller.opphav,
             actor = kaller.actor,
             funksjon = funksjon,
             subjekt = subjekt,
             begrunnelse = begrunnelse,
-            korrelasjonsId = KorrelasjonsId.fra(UUID.randomUUID().toString()),
-            kilde = kaller.opphav,
+            parametere = parametere,
         )
-
         return when (val svar = kall(poppKlient, poppMål)) {
             is PoppSvar.Ok -> {
-                if (erVellykket(svar.json)) {
-                    checkNotNull(innsynsloggRepository.markerFullført(kaller.opphav, kaller.actor, intensjon.id))
-                } else {
-                    checkNotNull(innsynsloggRepository.markerFeilet(kaller.opphav, kaller.actor, intensjon.id, Innsynsfeilårsak.UKJENT_FEIL))
-                }
+                checkNotNull(innsynsloggRepository.markerKallFullført(registrert.logg.id, registrert.kallId))
                 PoppInnsynUtfall.Ok(svar.json)
             }
 
-            is PoppSvar.HttpFeil -> {
-                checkNotNull(innsynsloggRepository.markerFeilet(kaller.opphav, kaller.actor, intensjon.id, Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL))
-                PoppInnsynUtfall.HttpFeil(svar.status, svar.message)
-            }
+            else -> registrerFeil(registrert.logg.id, registrert.kallId, svar)
+        }
+    }
 
-            PoppSvar.Utilgjengelig -> {
-                checkNotNull(innsynsloggRepository.markerFeilet(kaller.opphav, kaller.actor, intensjon.id, Innsynsfeilårsak.NEDSTROMS_UTILGJENGELIG))
-                PoppInnsynUtfall.Utilgjengelig
-            }
+    private fun registrerFeil(loggId: Long, kallId: String, svar: PoppSvar): PoppInnsynUtfall = when (svar) {
+        is PoppSvar.Ok -> error("Uventet OK-svar i registrerFeil")
 
-            PoppSvar.UgyldigSvar -> {
-                checkNotNull(innsynsloggRepository.markerFeilet(kaller.opphav, kaller.actor, intensjon.id, Innsynsfeilårsak.UGYLDIG_SVAR))
-                PoppInnsynUtfall.UgyldigSvar
-            }
+        is PoppSvar.HttpFeil -> {
+            checkNotNull(innsynsloggRepository.markerKallFeilet(loggId, kallId, Innsynsfeilårsak.NEDSTROMS_HTTP_FEIL))
+            PoppInnsynUtfall.HttpFeil(svar.status, svar.message)
+        }
+
+        PoppSvar.Utilgjengelig -> {
+            checkNotNull(innsynsloggRepository.markerKallFeilet(loggId, kallId, Innsynsfeilårsak.NEDSTROMS_UTILGJENGELIG))
+            PoppInnsynUtfall.Utilgjengelig
+        }
+
+        PoppSvar.UgyldigSvar -> {
+            checkNotNull(innsynsloggRepository.markerKallFeilet(loggId, kallId, Innsynsfeilårsak.UGYLDIG_SVAR))
+            PoppInnsynUtfall.UgyldigSvar
         }
     }
 }

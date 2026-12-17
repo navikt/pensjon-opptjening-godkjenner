@@ -9,14 +9,27 @@ import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 
 data class Innsynslogg(
     val id: Long,
+    val handlingId: String,
     val opphav: Opphav,
     val actor: Navident,
-    val funksjon: Innsynsfunksjon,
     val subjekt: InnsynsSubjekt?,
     val begrunnelse: Begrunnelse?,
-    val korrelasjonsId: KorrelasjonsId,
-    val registrertAt: Instant,
+    val startetAt: Instant,
+    val oppdatertAt: Instant,
+    val kall: List<Innsynskall>,
+)
+
+data class Innsynskall(
+    val kallId: String,
+    val funksjon: Innsynsfunksjon,
     val utfall: Innsynsutfall,
+    val parametere: Map<String, String> = emptyMap(),
+    val startetAt: Instant,
+)
+
+data class RegistrertKall(
+    val logg: Innsynslogg,
+    val kallId: String,
 )
 
 enum class Innsynsstatus {
@@ -89,6 +102,8 @@ value class Innsynsfunksjon private constructor(val value: String) {
         val PERSON_SOK = fra("PERSON_SOK")
         val PERSON_HENT = fra("PERSON_HENT")
         val INNTEKT_HENT = fra("INNTEKT_HENT")
+        val PERSON_FODSELSAAR_OPPRETT = fra("PERSON_FODSELSAAR_OPPRETT")
+        val PERSON_FODSELSAAR_UGYLDIGGJOR = fra("PERSON_FODSELSAAR_UGYLDIGGJOR")
         val PGI_HENT_KUN_LES = fra("PGI_HENT_KUN_LES")
         val PGI_HENT_LAGRE = fra("PGI_HENT_LAGRE")
         val PGI_SYNKRONISERING_SJEKK = fra("PGI_SYNKRONISERING_SJEKK")

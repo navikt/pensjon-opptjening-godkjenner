@@ -19,6 +19,7 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import no.nav.pensjonopptjening.godkjenning.innsyn.antallInnsynslogger
+import no.nav.pensjonopptjening.godkjenning.innsyn.hentEnesteInnsynskall
 import no.nav.pensjonopptjening.godkjenning.innsyn.tømInnsynsloggUtenKaskade
 import no.nav.pensjonopptjening.godkjenning.shared.test.Integrasjonstest
 import no.nav.pensjonopptjening.godkjenning.shared.test.TestMiljø
@@ -150,7 +151,7 @@ class InntektHttpTest {
         kilder.verify(0, anyRequestedFor(anyUrl()))
     }
 
-    private fun hentEnesteInnsynslogg(): Map<String, Any?> = jdbc.queryForList("SELECT * FROM innsynslogg").single()
+    private fun hentEnesteInnsynslogg(): Map<String, Any?> = jdbc.hentEnesteInnsynskall()
 
     private fun send(body: String): HttpResponse<String> {
         val request = HttpRequest.newBuilder(URI("http://localhost:$port/api/inntekt/hent"))

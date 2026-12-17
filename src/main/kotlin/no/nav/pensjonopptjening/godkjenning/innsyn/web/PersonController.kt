@@ -69,10 +69,7 @@ sealed interface PoppInnsynSvar {
 }
 
 internal fun PoppInnsynUtfall.tilResponseEntity(): ResponseEntity<out PoppInnsynSvar> = when (this) {
-    is PoppInnsynUtfall.Ok -> ResponseEntity.ok()
-        .cacheControl(CacheControl.noStore())
-        .contentType(MediaType.APPLICATION_JSON)
-        .body(PoppInnsynSvar.Data(json))
+    is PoppInnsynUtfall.Ok -> poppJsonSvar(json)
 
     is PoppInnsynUtfall.HttpFeil -> ResponseEntity.status(status)
         .contentType(MediaType.APPLICATION_JSON)
@@ -86,3 +83,8 @@ internal fun PoppInnsynUtfall.tilResponseEntity(): ResponseEntity<out PoppInnsyn
         .contentType(MediaType.APPLICATION_JSON)
         .body(PoppInnsynSvar.Feil("POPP returnerte ugyldig svar"))
 }
+
+private fun poppJsonSvar(json: JsonNode): ResponseEntity<PoppInnsynSvar.Data> = ResponseEntity.ok()
+    .cacheControl(CacheControl.noStore())
+    .contentType(MediaType.APPLICATION_JSON)
+    .body(PoppInnsynSvar.Data(json))

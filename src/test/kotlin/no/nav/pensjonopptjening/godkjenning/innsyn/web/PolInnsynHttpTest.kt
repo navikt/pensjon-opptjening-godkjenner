@@ -85,8 +85,8 @@ class PolInnsynHttpTest {
         assertEquals(objectMapper.readTree(AFP_SVAR), svar.get("afp"))
 
         val rad = jdbc.hentEnestePolInnsyn()
-        val korrelasjonsId = UUID.fromString(rad["korrelasjons_id"] as String)
-        assertNotEquals(innsynsloggId.toString(), korrelasjonsId.toString())
+        val handlingId = UUID.fromString(rad["handling_id"] as String)
+        assertNotEquals(innsynsloggId.toString(), handlingId.toString())
         assertEquals("T123456", rad["aktor"])
         assertEquals("Q2", rad["miljo"])
         assertEquals(klient, rad["avsender_klient_id"])
@@ -109,8 +109,9 @@ class PolInnsynHttpTest {
         val detalj = http.send(request(brukertoken, "GET", "/api/godkjenning/innsyn/$innsynsloggId"), HttpResponse.BodyHandlers.ofString())
         assertEquals(200, detalj.statusCode(), detalj.body())
         val detaljJson = objectMapper.readTree(detalj.body()).get("innsynslogg")
-        assertEquals("POL_INNSYN", detaljJson.get("funksjon").asString())
-        assertEquals("FULLFORT", detaljJson.get("status").asString())
+        val førsteKall = detaljJson.get("kall")[0]
+        assertEquals("POL_INNSYN", førsteKall.get("funksjon").asString())
+        assertEquals("FULLFORT", førsteKall.get("status").asString())
 
         val nå = Instant.now()
         val rapport = http.send(
@@ -132,8 +133,11 @@ class PolInnsynHttpTest {
         val q1Id = requireNotNull(
             jdbc.queryForObject(
                 """
-                INSERT INTO innsynslogg(aktor, funksjon, subjekt_type, subjekt, korrelasjons_id, status, registrert_at, avsluttet_at, miljo, avsender_klient_id)
-                VALUES ('T123456', 'POL_INNSYN', 'PERSON_ID', '42', 'q1-korr', 'FULLFORT', now(), now(), 'Q1', '$klient'::uuid)
+                INSERT INTO innsynslogg(handling_id, miljo, avsender_klient_id, aktor, subjekt_type, subjekt, startet_at, oppdatert_at, kall)
+                VALUES (
+                    'q1-handling', 'Q1', '$klient'::uuid, 'T123456', 'PERSON_ID', '42', now(), now(),
+                    jsonb_build_array(jsonb_build_object('kallId', 'k-1', 'funksjon', 'POL_INNSYN', 'status', 'FULLFORT', 'feilarsak', NULL, 'parametere', '{}'::jsonb, 'startetAt', to_jsonb(now()), 'avsluttetAt', to_jsonb(now())))
+                )
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,

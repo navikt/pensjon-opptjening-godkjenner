@@ -4,7 +4,7 @@ package no.nav.pensjonopptjening.godkjenning.bestilling.web
 
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.BestillingDigest
 
-import no.nav.pensjonopptjening.godkjenning.innsyn.endreInnsynsfunksjon
+import no.nav.pensjonopptjening.godkjenning.innsyn.endreInnsynsaktor
 import no.nav.pensjonopptjening.godkjenning.innsyn.enesteInnsynsloggId
 import no.nav.pensjonopptjening.godkjenning.innsyn.enesteInnsynssubjekttype
 import no.nav.pensjonopptjening.godkjenning.innsyn.nullstillBestillingOgInnsyn
@@ -91,7 +91,7 @@ class BestillingControllerTest {
         assertEquals(1, jdbc.antallInnsynslogger())
         val id = jdbc.enesteInnsynsloggId()
         assertThrows<DataAccessException> {
-            jdbc.endreInnsynsfunksjon(id, "endret")
+            jdbc.endreInnsynsaktor(id, "endret")
         }
     }
 

@@ -4,11 +4,11 @@ import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import no.nav.pensjonopptjening.godkjenning.innsyn.application.PoppInnsynUtfører
-import no.nav.pensjonopptjening.godkjenning.innsyn.domain.År
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.InnsynsSubjekt
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Innsynsfunksjon
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.RessursId
 import no.nav.pensjonopptjening.godkjenning.innsyn.domain.Ressurstype
+import no.nav.pensjonopptjening.godkjenning.innsyn.domain.År
 import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.FnrValue
 import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
@@ -21,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
-import tools.jackson.databind.JsonNode
 
 @RestController
 @Protected
@@ -42,7 +41,7 @@ class PgiController(
             funksjon = funksjon,
             subjekt = InnsynsSubjekt.Fnr(fnr),
             begrunnelse = begrunnelse,
-            erVellykket = { json -> request.lagre || json.erIkkeFalse("success") },
+            parametere = mapOf("ar" to request.ar.value.toString()),
         ) { popp, mål ->
             popp.postJson(mål, "/pgi/hent/inntektsar", mapOf("fnr" to fnr.value, "ar" to request.ar.value, "lagre" to request.lagre))
         }.tilResponseEntity()
@@ -58,6 +57,7 @@ class PgiController(
             kaller = kaller,
             funksjon = Innsynsfunksjon.PGI_SYNKRONISERING_SJEKK,
             subjekt = InnsynsSubjekt.Fnr(fnr),
+            parametere = mapOf("ar" to request.ar.value.toString()),
         ) { popp, mål ->
             popp.postJson(mål, "/pgi-synkronisering/person/sjekk", mapOf("fnr" to fnr.value, "ar" to request.ar.value))
         }.tilResponseEntity()
@@ -73,6 +73,7 @@ class PgiController(
             kaller = kaller,
             funksjon = Innsynsfunksjon.PGI_SYNKRONISERING_HENTLOGG_PERSON,
             subjekt = InnsynsSubjekt.Fnr(fnr),
+            parametere = mapOf("ar" to request.ar.value.toString()),
         ) { popp, mål ->
             popp.postJson(mål, "/pgi-synkronisering/person/synkroniseringslogg", mapOf("fnr" to fnr.value, "ar" to request.ar.value))
         }.tilResponseEntity()
@@ -90,7 +91,6 @@ class PgiController(
             funksjon = Innsynsfunksjon.PGI_OPPFOLGING_LEGGTIL,
             subjekt = InnsynsSubjekt.Fnr(fnr),
             begrunnelse = begrunnelse,
-            erVellykket = { json -> json.erIkkeFalse("suksess") },
         ) { popp, mål ->
             popp.postJson(mål, "/pgi-synkronisering/oppfolging/leggtil", mapOf("fnr" to fnr.value, "ar" to request.ar.value))
         }.tilResponseEntity()
@@ -108,7 +108,6 @@ class PgiController(
             funksjon = Innsynsfunksjon.PGI_FEILINFO_SETT_STATUS,
             subjekt = InnsynsSubjekt.Fnr(fnr),
             begrunnelse = begrunnelse,
-            erVellykket = { json -> json.erIkkeFalse("success") },
         ) { popp, mål ->
             popp.postJson(
                 mål,
@@ -189,7 +188,6 @@ class PgiController(
             funksjon = Innsynsfunksjon.PGI_FEILET_UTFOR_HANDLING,
             subjekt = ressurs("PGI_FEILINFO", request.id),
             begrunnelse = begrunnelse,
-            erVellykket = { json -> json.erIkkeFalse("success") },
         ) { popp, mål ->
             popp.postJson(
                 mål,
@@ -215,7 +213,6 @@ class PgiController(
             funksjon = Innsynsfunksjon.PGI_OPPFOLGING_UTFOR_HANDLING,
             subjekt = ressurs("PGI_OPPFOLGING", request.oppfolgingId),
             begrunnelse = begrunnelse,
-            erVellykket = { json -> json.erIkkeFalse("suksess") },
         ) { popp, mål ->
             popp.postJson(mål, "/pgi-synkronisering/oppfolging/handling/utfor", payload)
         }.tilResponseEntity()
@@ -322,9 +319,6 @@ class PgiController(
 
     private fun ressurs(type: String, id: Long): InnsynsSubjekt.Ressurs =
         InnsynsSubjekt.Ressurs(Ressurstype.fra(type), RessursId.fra(id.toString()))
-
-    private fun JsonNode.erIkkeFalse(felt: String): Boolean =
-        get(felt)?.takeIf { it.isBoolean }?.booleanValue() != false
 }
 
 enum class PgiFeilinfoStatus {

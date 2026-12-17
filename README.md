@@ -22,9 +22,9 @@ Kjernen i Godkjenner er **varig, uforanderlig logging** i PostgreSQL. Vi har del
 ```text
 Varig logging av teamets handlinger
 ├── 1. Innsynslogg (uten godkjenningskø)
-│       Én rad per lesing, driftsliste eller uttrekk.
-│       Starter som INTENSJON før data hentes, og avsluttes én gang
-│       som FULLFORT eller FEILET når uthentingen er ferdig.
+│       Én handlingsrad per brukerhandling og subjekt (gruppert på Nav-Handling-Id).
+│       Hvert kall under handlingen registreres i kall-listen som INTENSJON før data hentes,
+│       og avsluttes som FULLFORT eller FEILET når kallet er ferdig.
 │
 └── 2. Godkjenningspliktige skrivekall (fire-øyne)
     ├── 2a. Ordinær fire-øyne-flyt
@@ -43,17 +43,17 @@ Varig logging av teamets handlinger
 | Valg | Hvorfor vi har organisert det slik | Hvilken nytte det gir |
 |---|---|---|
 | **Innsyn og skrivekall som to uavhengige løp** | Lesing endrer ikke data og skal ikke stoppes i en kø. Skriving endrer innbygger- eller behandlingsdata og trenger uavhengig kontroll. | Hver handling får riktig kontrollnivå uten unødig friksjon. Innsynsloggen holder seg enkel (`INTENSJON` til `FULLFORT` eller `FEILET`) uten kølogikk, mens bestillinger får utløpsfrist, integritetskontroll og vern mot dobbeltutførelse uten å komplisere leseflyter. |
-| **Felles livsløp for alle innsynssaker** | Både forsøket på å hente data og utfallet har verdi i etterkant. Hvis et kall feiler underveis, skal det fremdeles være synlig at det ble forsøkt. | Alle innsynssaker, både vanlige lesinger og POL-innsyn, følger samme regel: lagre `INTENSJON` før data hentes, og oppdater samme rad én gang til `FULLFORT` eller `FEILET`. Etter avslutning er raden låst. |
-| **Fleksible subjekttyper i innsynsloggen** | Oppslag gjelder ulike ting: en konkret innbygger, en enkeltbehandling, en annen teknisk ressurs, eller en generell driftsliste. | `subjekt` peker på *det som ble slått opp*, og `subjekt_type` skiller mellom person (`PERSON_ID` når POPP-ID finnes, `FNR` bare når flyten allerede bruker FNR), behandling (`BEHANDLING`), annen ressurs (`RESSURS` med `subjekt_ressurstype`, f.eks. `PGI_HENDELSE`, `PGI` eller `FIL`) og driftslister uten subjekt (`null`) for å unngå kunstige personoppslag. |
+| **Gruppert handlingsrad med felles livsløp per kall** | En sidevisning i Administrasjon kan gjøre flere parallelle kall, og både forsøket og utfallet har verdi i etterkant. | Kall som deler `Nav-Handling-Id`, miljø, avsenderklient, aktør og subjekt samles i én rad i `innsynslogg` med en `kall`-liste (JSONB). Hvert enkelt kall starter som `INTENSJON` før data hentes og avsluttes som `FULLFORT` eller `FEILET`. Ny handling (eller reload) får ny `handling_id` og ny rad. |
+| **Fleksible subjekttyper i innsynsloggen** | Oppslag gjelder ulike ting: en konkret innbygger, en enkeltbehandling, en annen teknisk ressurs, eller en generell driftsliste. | `subjekt` peker på *det som ble slått opp*, og `subjekt_type` skiller mellom person (`PERSON_ID` når POPP-ID finnes, `FNR` bare når flyten allerede bruker FNR), behandling (`BEHANDLING`), annen ressurs (lagret direkte med ressurstypen, f.eks. `PGI_HENDELSE`, `PGI_OPPFOLGING`, `PGI` eller `FIL`) og driftslister uten subjekt (`null`) for å unngå kunstige personoppslag. |
 | **Egne spor for hasteoverstyring og avstemming** | Vanlige endringer skal godkjennes på forhånd. Kritiske produksjonssaker kan ikke alltid vente. Transportfeil midt i et skrivekall gir ukjent utfall. | Teamet slipper å omgå Godkjenner i hastesaker (hasteoverstyring bevarer begrunnelse og krav om ettergodkjenning), og unngår dobbeltutførelse ved ukjent transportfeil (manuell avstemming i stedet for blindt gjenforsøk). |
 | **Felles Q-instans med streng miljøisolasjon** | Teamet trenger lav driftskostnad i testmiljøene, men saker fra ett Q-miljø må aldri kunne påvirke et annet. | Q0, Q1, Q2 og Q5 deler én instans og én database, mens prod kjører helt separat. Miljøet utledes fra tokenets miljøscope, lagres uforanderlig på hver rad og brukes på alle oppslag, beslutninger og utgående kall. |
 
 ### Hvordan dette styrer bruken av Godkjenner
 
-1. **Administrasjon skal lese data og vise dem i UI:**
-   - Registrer først `INTENSJON` i Godkjenner med funksjonsnavn, valgfritt subjekt (`PERSON_ID`, `FNR`, `BEHANDLING`, `RESSURS`, eller uten subjekt for generelle driftslister) og valgfri begrunnelse.
-   - Gjør selve lesekallet fra Administrasjon til mottakerappen.
-   - Avslutt raden som `FULLFORT`, eller som `FEILET` med lukket feilårsak.
+1. **Administrasjon skal lese eller utføre en operasjon via Godkjenner (person, PGI, inntekt, fødselsår):**
+   - Send kallet til Godkjenner med valgfri `Nav-Handling-Id`-header for å samle parallelle kall fra samme sidevisning i én rad.
+   - Godkjenner registrerer `INTENSJON`, utfører kallet mot POPP med brukerens OBO-token, avslutter kallet som `FULLFORT` eller `FEILET` og returnerer svaret.
+   - For flyter som ennå ikke går via egne Godkjenner-endepunkter kan Administrasjon registrere `INTENSJON` og avslutte kallet direkte via innsynslogg-API-et.
 2. **Administrasjon skal gjøre et POL-innsyn:**
    - Send `personId`, obligatorisk 11-sifret `fnr` og `begrunnelse` til Godkjenner.
    - Godkjenner kjører det samme innsynslivsløpet internt (`INTENSJON` → henter POPP og AFP API og kontrollerer `personId`/`fnr` → `FULLFORT` eller `FEILET`), og returnerer dataene. Administrasjon bygger deretter Excel-filen lokalt uten etterfølgende kvittering til Godkjenner.
@@ -68,7 +68,7 @@ Varig logging av teamets handlinger
 
 | Part | Ansvar |
 |---|---|
-| **Administrasjon (innringer)** | Registrerer `INTENSJON` før vanlige lesekall og avslutter dem etterpå. Sender godkjenningspliktige skrivekall med gyldig bruker-JWT og nøyaktig ett aktivt miljøscope (`miljo.q0`, `miljo.q1`, `miljo.q2`, `miljo.q5` eller `miljo.prod`). Bestiller POL-innsyn med obligatorisk `personId`, `fnr` og `begrunnelse`, og bygger Excel-filen selv. |
+| **Administrasjon (innringer)** | Sender operasjoner (POL, person, PGI, inntekt, fødselsår) og godkjenningspliktige skrivekall til Godkjenner med gyldig bruker-JWT og nøyaktig ett aktivt miljøscope (`miljo.q0`, `miljo.q1`, `miljo.q2`, `miljo.q5` eller `miljo.prod`). Sender felles `Nav-Handling-Id` når flere parallelle kall hører til samme sidevisning eller oppdatering. Bygger Excel-filen lokalt etter POL-innsyn. |
 | **POPP og Omsorg (mottakere)** | Eier faglig validering av sti og innhold i skrivekall. Ved godkjent utførelse mottar POPP bestillerens OBO-token (forventet grunnlag for `ENDRET_AV` fra `NAVident`) samt headerne `Nav-Godkjenning-Id` og `Nav-Godkjenning-Digest`. Omsorg mottar maskintoken, `Nav-Delegert-Ident` med bestillerens `NAVident` og godkjenningsheaderne. |
 | **Utviklere i teamet** | Alle skrivemetoder (`POST`, `PUT`, `PATCH`, `DELETE`) i bestillingsmottaket krever godkjenning. Bestilleren kan ikke godkjenne eller avvise egen bestilling. Bare bestilleren kan utføre en godkjent bestilling eller starte hasteoverstyring. Godkjenning alene endrer ikke data i POPP eller Omsorg. Ingen varsling sendes automatisk: teamet sjekker ventelisten selv. |
 | **Drift og internkontroll** | Én instans og database deles av Q0, Q1, Q2 og Q5 (`dev-gcp`), med POPP-mål per Q-miljø og felles AFP- og Omsorg-mål per deploy. Prod (`prod-gcp`) har egen instans og database. Miljøisolasjon håndheves på serversiden ved hvert oppslag, hver beslutning og i bestillingens digest. Databasetriggere hindrer `UPDATE` og `DELETE` på `bestillingslogg`, og hindrer `DELETE` samt gjentatt eller innholdsendrende `UPDATE` på `innsynslogg` (triggere blokkerer ikke `TRUNCATE`). |
@@ -77,8 +77,8 @@ Varig logging av teamets handlinger
 
 | Begrep | Betydning |
 |---|---|
-| **Innsynslogg** | Varig loggrad i `innsynslogg` med funksjonsnavn, valgfritt subjekt, begrunnelse, aktør, miljø, avsenderklient og status (`INTENSJON`, `FULLFORT` eller `FEILET`). |
-| **Subjekt (i innsynslogg)** | Peker på *det som ble slått opp* (ikke alltid en person). `subjekt_type` skiller mellom `PERSON_ID` (POPPs person-ID), `FNR` (fødselsnummer), `BEHANDLING` (behandlings-ID) og `RESSURS` (andre identifiserbare objekter enn person og behandling, som `PGI_HENDELSE`, `PGI` eller `FIL`). Bare `RESSURS` bruker `subjekt_ressurstype`. Generelle driftslister logges uten subjekt (`null`). |
+| **Innsynslogg** | Varig handlingsrad i `innsynslogg` med `handling_id`, valgfritt subjekt, begrunnelse, aktør, miljø, avsenderklient og en `kall`-liste (JSONB) der hvert kall har funksjonsnavn og status (`INTENSJON`, `FULLFORT` eller `FEILET`). |
+| **Subjekt (i innsynslogg)** | Peker på *det som ble slått opp* (ikke alltid en person). `subjekt_type` er `PERSON_ID` (POPPs person-ID), `FNR` (fødselsnummer), `BEHANDLING` (behandlings-ID) eller ressurstypen direkte for andre identifiserbare objekter (som `PGI_HENDELSE`, `PGI_OPPFOLGING`, `PGI` eller `FIL`). Generelle driftslister logges uten subjekt (`null`). |
 | **POL-innsyn** | Samlet uttrekk der Godkjenner henter og identitetskontrollerer data fra POPP og AFP API med brukerens OBO-token, lagrer én rad i `innsynslogg` med POPP `PERSON_ID`, og returnerer samlet svar. |
 | **Skrivekall** | Et HTTP-kall med `POST`, `PUT`, `PATCH` eller `DELETE` mot POPP eller Omsorg. `GET` og `HEAD` avvises i bestillingsflyten fordi lesinger ikke hører hjemme i godkjenningskøen. |
 | **Bestilling** | Et lagret skrivekall i `bestilling` med opphav (miljø og avsenderklient), bestiller, utløpstid (30 dager), SHA-256-digest over miljø og opprinnelig kall, godkjenningsforløp og utførelsesstatus. |
@@ -90,7 +90,7 @@ Varig logging av teamets handlinger
 
 ### 1. Innsynslogging og POL-innsyn
 
-1. **Ordinær innsynslogg:** Administrasjon registrerer først en `INTENSJON` med `funksjon`, valgfritt `subjekt` og valgfri `begrunnelse` før lesekallet. Godkjenner lagrer én rad i `innsynslogg` med innlogget `NAVident`, miljø og avsenderklient. Etter lesekallet avslutter samme aktør og avsenderklient raden én gang som `FULLFORT` eller `FEILET` (med lukket feilårsak). Logger kan leses tilbake per miljø for et tidsrom på inntil 366 dager, med valgfrie filtre på aktør, subjekt, subjekttype og status.
+1. **Handlingsgruppert innsynslogg:** Hvert kall knyttes til en `handling_id` fra `Nav-Handling-Id`-headeren (eller faller tilbake til `Nav-Call-Id` eller en generert UUID). Kall som deler `handling_id`, miljø, avsenderklient, aktør og subjekt samles i én rad i `innsynslogg` med hvert kall i `kall`-listen. Hvert kall starter som `INTENSJON` før data hentes og avsluttes som `FULLFORT` eller `FEILET` (med lukket feilårsak). Det finnes ingen tidsbasert deduplisering på tvers av ulike `handling_id`-verdier. Logger kan leses tilbake per miljø for et tidsrom på inntil 366 dager, med valgfrie filtre på aktør, subjekt, subjekttype og status.
 2. **POL-innsyn:**
    - Administrasjon ber om POL-innsyn med `personId`, obligatorisk 11-sifret `fnr` og `begrunnelse`.
    - Godkjenner følger samme livsløp internt: den lagrer først `status = INTENSJON` (`funksjon = "POL_INNSYN"`, `subjekt = PERSON_ID`) før noen kilde kalles (fail-closed hvis databasen ikke kan skrive).

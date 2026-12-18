@@ -235,7 +235,7 @@ class DomainContractsTest {
         assertNotNull(lagret)
         val validert = lagret.validert
         assertEquals(Mottaker.POPP, validert.mottaker)
-        assertEquals("PUT", validert.method.name())
+        assertEquals("PUT", validert.method.name)
         assertEquals("/behandling/42", validert.path.value)
         assertEquals("{}", validert.body.asByteArray()?.toString(Charsets.UTF_8))
     }

@@ -3,6 +3,19 @@ package no.nav.pensjonopptjening.godkjenning.bestilling.domain
 import java.time.Instant
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 
+data class NyBestillingslogg(
+    val bestillingId: Long,
+    val aktør: Navident,
+    val hendelse: Bestillingshendelse,
+    val bestillingsdigest: BestillingDigest,
+    val opprettetAt: Instant,
+    val detaljer: String? = null,
+) {
+    init {
+        hendelse.krevDetaljerHvisPåkrevd(detaljer)
+    }
+}
+
 data class Bestillingslogg(
     val id: Long,
     val bestillingId: Long,
@@ -18,6 +31,8 @@ data class Bestillingslogg(
 }
 
 enum class Bestillingshendelse {
+    TRUKKET,
+    UTDATERT,
     EXPIRED,
     GODKJENT,
     AVVIST,

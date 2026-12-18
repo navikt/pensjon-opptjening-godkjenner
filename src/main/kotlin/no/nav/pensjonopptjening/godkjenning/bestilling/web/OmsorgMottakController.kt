@@ -4,7 +4,6 @@ import io.swagger.v3.oas.annotations.Operation
 import jakarta.servlet.http.HttpServletRequest
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Bestill
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Mottaker
-import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.SkrivekallJson
 import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
 import no.nav.security.token.support.core.api.Protected
 import org.springframework.http.HttpStatus
@@ -21,7 +20,6 @@ private const val OMSORG_PREFIKS = "/omsorg"
 @RequestMapping("$OMSORG_PREFIKS/{target}")
 class OmsorgMottakController(
     private val bestill: Bestill,
-    private val skrivekallJson: SkrivekallJson,
 ) {
     @RequestMapping("/**")
     @Operation(summary = "Opprett en bestilling for et Omsorg-kall")
@@ -34,7 +32,7 @@ class OmsorgMottakController(
         val mottaker = finnMottaker(target)
             ?: return jsonSvar(HttpStatus.BAD_REQUEST, BestillingsmottakSvar.UgyldigForespørsel("Ukjent omsorgstjeneste"))
 
-        return mottaBestilling(bestill, skrivekallJson, kaller, request, "$OMSORG_PREFIKS/$target", mottaker, body, "Ugyldig forespørsel")
+        return mottaBestilling(bestill, kaller, request, "$OMSORG_PREFIKS/$target", mottaker, body, "Ugyldig forespørsel")
     }
 
     private fun finnMottaker(mottakersegment: String): Mottaker? = when (mottakersegment.lowercase()) {

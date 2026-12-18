@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
+import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Avstemming
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Avvis
 import no.nav.pensjonopptjening.godkjenning.bestilling.application.Bestillingsoppslag
@@ -52,24 +53,46 @@ class BestillingController(
         @RequestParam(defaultValue = "0") @Min(0) side: Int,
         @RequestParam(defaultValue = "20") @Min(1) @Max(100) storrelse: Int,
     ): ResponseEntity<Bestillingsliste> =
-        ResponseEntity.ok(Bestillingsliste(bestillingsoppslag.alle(opphav.miljø, side, storrelse).map(bestillingPresenter::tilVisning)))
+        ResponseEntity.ok(Bestillingsliste(bestillingsoppslag.alle(opphav.miljø, side, storrelse).map { bestillingPresenter.tilVisning(it, bestiltAvInnloggetBruker = false) }))
 
     @GetMapping("/{id}", produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(summary = "Hent bestilling")
     fun hentBestilling(opphav: Opphav, @PathVariable id: Long): ResponseEntity<out BestillingSvar> =
         bestillingsoppslag.en(opphav.miljø, id)
-            ?.let { ResponseEntity.ok(Bestillingsdetalj(bestillingPresenter.tilVisning(it))) }
+            ?.let { ResponseEntity.ok(Bestillingsdetalj(bestillingPresenter.tilVisning(it, bestiltAvInnloggetBruker = false))) }
             ?: ResponseEntity.status(HttpStatus.NOT_FOUND).body(Bestillingsfeil("Fant ikke bestilling"))
 
     @GetMapping("/pending", produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(operationId = "hentPendingBestillinger", summary = "Hent ventelisten for bestillinger")
-    fun hentVenteliste(opphav: Opphav): ResponseEntity<Bestillingsliste> = ResponseEntity.ok(Bestillingsliste(bestillingsoppslag.venter(opphav.miljø).map(bestillingPresenter::tilVisning)))
+    fun hentVenteliste(opphav: Opphav): ResponseEntity<Bestillingsliste> = ResponseEntity.ok(Bestillingsliste(bestillingsoppslag.venter(opphav.miljø).map { bestillingPresenter.tilVisning(it, bestiltAvInnloggetBruker = false) }))
 
-    @PatchMapping("/{id}/godkjenn")
-    @Operation(summary = "Godkjenn bestilling")
-    fun godkjennBestilling(kaller: Kaller, @PathVariable id: Long): ResponseEntity<out BestillingSvar> =
-        svar(godkjenn.utfør(kaller, id)) { (bestilling, godkjentAt) ->
-            GodkjentSvar(id.toString(), godkjentAt, bestilling.status.name)
+    @GetMapping("/arbeidsliste")
+    fun arbeidsliste(kaller: Kaller): ResponseEntity<Bestillingsliste> {
+        val visninger = bestillingsoppslag.arbeidsliste(kaller).map { (sak, avvisningsgrunn) ->
+            bestillingPresenter.tilVisning(sak, bestiltAvInnloggetBruker = sak.erBestiltAv(kaller.actor)).copy(
+                avvisningsbegrunnelse = avvisningsgrunn,
+            )
+        }
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(Bestillingsliste(visninger))
+    }
+
+    @PatchMapping("/{id}/trekk")
+    fun trekk(kaller: Kaller, @PathVariable id: Long) = svar(avvis.trekk(kaller, id)) { Bestillingsendring("AVVIST") }
+
+    @PatchMapping("/{id}/bekreft-avvisning")
+    fun bekreftAvvisning(kaller: Kaller, @PathVariable id: Long) = svar(avvis.bekreftAvvisning(kaller, id)) { Bestillingsendring("UTDATERT") }
+
+    @PatchMapping("/{id}/godkjenn-og-utfor")
+    fun godkjennOgUtfør(kaller: Kaller, @PathVariable id: Long): ResponseEntity<out BestillingSvar> =
+        when (val resultat = godkjenn.utfør(kaller, id)) {
+            is GodkjenningsResultat.Feil -> svar(resultat) { error("Uventet godkjenning") }
+            is GodkjenningsResultat.Ok -> {
+                val [sak, tidspunkt] = resultat.data
+                if (sak.utførelse != Utførelse.IkkeStartet) ResponseEntity.ok(GodkjentSvar(id.toString(), tidspunkt, sak.status.name))
+                else svar(utfør.etterGodkjenning(kaller, sak)) { utført ->
+                    UtførtSvar(id.toString(), kaller.actor.value, utført.utførelse.status, (utført.utførelse as? Utførelse.Feilet)?.feil)
+                }
+            }
         }
 
     @PatchMapping("/{id}/utfor")
@@ -77,14 +100,14 @@ class BestillingController(
     fun utførBestilling(kaller: Kaller, @PathVariable id: Long): ResponseEntity<out BestillingSvar> =
         svar(utfør.utfør(kaller, id)) { bestilling ->
             val utførelse = bestilling.utførelse
-            UtførtSvar(id.toString(), kaller.actor.value, utførelse.status.name, (utførelse as? Utførelse.Feilet)?.feil)
+            UtførtSvar(id.toString(), kaller.actor.value, utførelse.status, (utførelse as? Utførelse.Feilet)?.feil)
         }
 
     @PatchMapping("/{id}/avstem", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(summary = "Avstem stoppet utførelse")
     fun avstemBestilling(kaller: Kaller, @PathVariable id: Long, @Valid @RequestBody request: AvstemForespørsel): ResponseEntity<out BestillingSvar> =
         svar(avstemming.avstem(kaller, id, request.utfall, request.begrunnelse)) { bestilling ->
-            AvstemtSvar(id.toString(), request.utfall.name, bestilling.utførelse.status.name)
+            AvstemtSvar(id.toString(), request.utfall.name, bestilling.utførelse.status)
         }
 
     @PatchMapping("/{id}/overstyr")
@@ -92,7 +115,7 @@ class BestillingController(
     fun overstyrBestilling(kaller: Kaller, @PathVariable id: Long, @Valid @RequestBody request: OverstyrForespørsel): ResponseEntity<out BestillingSvar> =
         svar(overstyr.utfør(kaller, id, request.begrunnelse)) { bestilling ->
             val utførelse = bestilling.utførelse
-            OverstyrtSvar(id.toString(), utførelse.status.name, (utførelse as? Utførelse.Feilet)?.feil)
+            OverstyrtSvar(id.toString(), utførelse.status, (utførelse as? Utførelse.Feilet)?.feil)
         }
 
     @PatchMapping("/{id}/avvis")
@@ -114,14 +137,14 @@ class BestillingController(
 @Schema(name = "OverstyrRequest")
 data class OverstyrForespørsel(
     @field:NotBlank(message = "begrunnelse er påkrevd")
-    @field:Size(max = 1000, message = "begrunnelse er for lang")
+    @field:Size(max = Begrunnelse.MAKS_LENGDE, message = "begrunnelse er for lang")
     val begrunnelse: String,
 )
 
 @Schema(name = "AvvisRequest")
 data class AvvisForespørsel(
     @field:NotBlank(message = "begrunnelse er påkrevd")
-    @field:Size(max = 1000, message = "begrunnelse er for lang")
+    @field:Size(max = Begrunnelse.MAKS_LENGDE, message = "begrunnelse er for lang")
     val begrunnelse: String,
 )
 
@@ -129,6 +152,6 @@ data class AvvisForespørsel(
 data class AvstemForespørsel(
     val utfall: Avstemmingsutfall,
     @field:NotBlank(message = "begrunnelse er påkrevd")
-    @field:Size(max = 1000, message = "begrunnelse er for lang")
+    @field:Size(max = Begrunnelse.MAKS_LENGDE, message = "begrunnelse er for lang")
     val begrunnelse: String,
 )

@@ -54,7 +54,7 @@ class PolInnsynController(
 /** [fnr] er fødselsnummeret fra personsøket. Det brukes til å kontrollere at POPP og Administrasjon viser til samme person før AFP API kalles. */
 data class PolInnsynRequest(
     @field:Positive val personId: Long,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
     val fnr: FnrValue,
 )
 

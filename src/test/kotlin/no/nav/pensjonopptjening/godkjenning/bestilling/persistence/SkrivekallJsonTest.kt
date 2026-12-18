@@ -7,7 +7,9 @@ import no.nav.pensjonopptjening.godkjenning.shared.http.RelativePath
 import no.nav.pensjonopptjening.godkjenning.shared.http.RequestBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import org.springframework.http.HttpMethod
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Skrivemetode
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsgrunnlag
+import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import org.springframework.http.MediaType
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
@@ -31,14 +33,14 @@ class SkrivekallJsonTest {
         val json = SkrivekallJson(objectMapper)
         val original = Skrivekall(
             mottaker = Mottaker.POPP,
-            method = HttpMethod.POST,
+            method = Skrivemetode.POST,
             path = RelativePath.fra("/behandling"),
             query = QueryString.fra("a=1"),
             contentType = MediaType.APPLICATION_JSON,
             body = RequestBody.Bytes("abc".toByteArray()),
         )
 
-        val lagret = json.lagre(original)
+        val lagret = json.lagre(Bestillingsgrunnlag(Begrunnelse.fra("kontroll"), original))
         assertEquals(original, json.les(lagret.json).validert)
     }
 }

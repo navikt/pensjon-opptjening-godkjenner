@@ -4,6 +4,7 @@ import java.time.Clock
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Avstemmingsutfall
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.NyBestillingslogg
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
@@ -32,20 +33,22 @@ class Avstemming(
             if (!bestilling.kanAvstemmes(tidspunkt)) {
                 return@execute GodkjenningsResultat.UgyldigTilstand("Bestilling er ikke klar for avstemming")
             }
-            if (!bestillinger.avstem(id, kaller.actor.value, utfall, tidspunkt, startetFørEllerVed)) {
+            if (!bestillinger.avstem(id, kaller.actor, utfall, tidspunkt, startetFørEllerVed)) {
                 return@execute GodkjenningsResultat.UgyldigTilstand("Bestilling ble allerede avstemt")
             }
             val hendelse = when (utfall) {
                 Avstemmingsutfall.BEKREFTET_UTFORT -> Bestillingshendelse.AVSTEMT_UTFORT
                 Avstemmingsutfall.BEKREFTET_IKKE_UTFORT -> Bestillingshendelse.AVSTEMT_IKKE_UTFORT
             }
-            bestillingsloggRepository.opprettLogg(
-                bestillingId = id,
-                aktør = kaller.actor,
-                hendelse = hendelse,
-                bestillingsdigest = bestilling.bestillingsdigest,
-                opprettetAt = tidspunkt,
-                detaljer = gyldigBegrunnelse.value,
+            bestillingsloggRepository.opprett(
+                NyBestillingslogg(
+                    bestillingId = id,
+                    aktør = kaller.actor,
+                    hendelse = hendelse,
+                    bestillingsdigest = bestilling.bestillingsdigest,
+                    opprettetAt = tidspunkt,
+                    detaljer = gyldigBegrunnelse.value,
+                ),
             )
             GodkjenningsResultat.Ok(bestillinger.findById(id) ?: error("Avstemt bestilling kunne ikke leses tilbake"))
         }

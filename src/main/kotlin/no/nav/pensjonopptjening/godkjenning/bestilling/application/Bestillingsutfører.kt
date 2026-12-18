@@ -39,15 +39,16 @@ class StandardBestillingsutfører(
     private fun utførSkrivekall(krav: Utførelseskrav): Utførelsesresultat {
         val bestilling = krav.bestilling
         val kall = bestilling.kall.validert
+        val metode = org.springframework.http.HttpMethod.valueOf(kall.method.name)
         val mål = velgMål(målkatalog.forMiljø(bestilling.opphav.miljø), kall.mottaker)
         val referanse = Bestillingsreferanse(bestilling.id, bestilling.bestillingsdigest.sha256)
 
         val statusCode = when (kall.mottaker) {
             Mottaker.POPP -> poppKlient.utførSkrivekall(
-                mål, kall.method, kall.path, kall.query, kall.body, kall.contentType, referanse,
+                mål, metode, kall.path, kall.query, kall.body, kall.contentType, referanse, bestilling.opprettelse.bestiller,
             )
             Mottaker.OMSORG_BESTEM, Mottaker.OMSORG_START_INNLESNING, Mottaker.OMSORG_HJELPESTONAD -> omsorgKlient.utførSkrivekall(
-                mål, kall.method, kall.path, kall.query, kall.body, kall.contentType, krav.aktør, referanse,
+                mål, metode, kall.path, kall.query, kall.body, kall.contentType, krav.aktør, referanse,
             )
         }
         val status = statusCode.value()

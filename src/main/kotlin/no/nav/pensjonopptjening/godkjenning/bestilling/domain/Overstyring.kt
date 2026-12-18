@@ -5,7 +5,7 @@ import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 
 @ConsistentCopyVisibility
-data class Overstyring private constructor(
+data class Overstyring internal constructor(
     val overstyrtAv: Navident,
     val tidspunkt: Instant,
     val begrunnelse: Begrunnelse,

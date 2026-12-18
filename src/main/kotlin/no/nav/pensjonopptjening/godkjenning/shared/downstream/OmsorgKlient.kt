@@ -17,7 +17,6 @@ class OmsorgKlient(
     private val restClient: RestClient,
 ) {
     companion object {
-        const val DELEGERT_IDENT_HEADER = "Nav-Delegert-Ident"
     }
 
     fun utførSkrivekall(
@@ -39,7 +38,7 @@ class OmsorgKlient(
             setBearerAuth(tokenkilde.maskintoken(mål))
             accept = listOf(MediaType.APPLICATION_JSON, MediaType.TEXT_PLAIN)
             if (contentType != null) this.contentType = contentType
-            set(DELEGERT_IDENT_HEADER, delegertIdent.value)
+            set(Nedstrømsheader.DELEGERT_IDENT.feltnavn, delegertIdent.value)
             settBestillingsreferanse(bestillingsreferanse)
         }
         return try {

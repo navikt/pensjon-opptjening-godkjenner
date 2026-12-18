@@ -1,6 +1,10 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.web
 
-import com.fasterxml.jackson.annotation.JsonProperty
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling.Bestillingsstatus
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling.TillattHandling
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling.Utførelsesstatus
+import no.nav.pensjonopptjening.godkjenning.shared.domain.Begrunnelse
+import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
@@ -27,9 +31,9 @@ data class GodkjentSvar(
 @Schema(name = "Utfort")
 data class UtførtSvar(
     val bestillingId: String,
-    @JsonProperty("utfortAv") val utførtAv: String,
-    @JsonProperty("utforelsesStatus") val utførelsesStatus: String,
-    @JsonProperty("utforelsesFeil") val utførelsesFeil: String? = null,
+    val utførtAv: String,
+    val utførelsesstatus: Utførelsesstatus,
+    val utførelsesFeil: String? = null,
 ) : BestillingSvar {
     val type = "UTFORT"
 }
@@ -45,8 +49,8 @@ data class AvvistSvar(
 
 data class OverstyrtSvar(
     val bestillingId: String,
-    @JsonProperty("utforelsesStatus") val utførelsesStatus: String,
-    @JsonProperty("utforelsesFeil") val utførelsesFeil: String? = null,
+    val utførelsesstatus: Utførelsesstatus,
+    val utførelsesFeil: String? = null,
 ) : BestillingSvar {
     val type = "OVERSTYRT"
 }
@@ -54,32 +58,25 @@ data class OverstyrtSvar(
 data class AvstemtSvar(
     val bestillingId: String,
     val utfall: String,
-    @JsonProperty("utforelsesStatus") val utførelsesStatus: String,
+    val utførelsesstatus: Utførelsesstatus,
 ) : BestillingSvar {
     val type = "AVSTEMT"
 }
+
+data class Bestillingsendring(val status: String) : BestillingSvar
 
 data class Bestillingsfeil(val message: String) : BestillingSvar
 
 data class BestillingVisning(
     val bestillingId: String,
-    val app: String? = null,
-    val status: String,
-    val approvalStatus: String,
-    val opprettetAv: String,
-    val opprettetAt: Instant,
-    @JsonProperty("utloperAt") val utløperAt: Instant,
-    val parameterSammendrag: String,
-    @JsonProperty("utforelsesStatus") val utførelsesStatus: String,
-    @JsonProperty("utfortAv") val utførtAv: String? = null,
-    @JsonProperty("utforelsesStartetAt") val utførelsesStartetAt: Instant? = null,
-    @JsonProperty("utforelsesAvsluttetAt") val utførelsesAvsluttetAt: Instant? = null,
-    @JsonProperty("utforelsesFeil") val utførelsesFeil: String? = null,
-    @JsonProperty("utforelsesHttpStatus") val utførelsesHttpStatus: Int? = null,
-    val executionPath: String,
-    val overrideAv: String? = null,
-    val overrideAt: Instant? = null,
-    val overrideEligible: Boolean = false,
-    val overrideBegrunnelse: String? = null,
-    val tillatteHandlinger: List<String> = emptyList(),
+    val bestillingsstatus: Bestillingsstatus,
+    val bestiller: Navident,
+    val bestillingsbegrunnelse: Begrunnelse?,
+    val bestiltAvInnloggetBruker: Boolean,
+    val avvisningsbegrunnelse: String? = null,
+    val sammendrag: String,
+    val innhold: String,
+    val utførelsesstatus: Utførelsesstatus,
+    val hastebegrunnelse: Begrunnelse? = null,
+    val tillatteHandlinger: List<TillattHandling>,
 )

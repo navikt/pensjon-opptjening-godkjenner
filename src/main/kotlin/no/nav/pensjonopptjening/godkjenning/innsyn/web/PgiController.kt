@@ -330,7 +330,7 @@ data class PgiHentRequest(
     val fnr: FnrValue,
     val ar: År,
     val lagre: Boolean,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiPersonÅrRequest(
@@ -341,49 +341,49 @@ data class PgiPersonÅrRequest(
 data class PgiOppfolgingLeggTilRequest(
     val fnr: FnrValue,
     val ar: År,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiFeilinfoSettStatusRequest(
     val fnr: FnrValue,
     val ar: År,
     val status: PgiFeilinfoStatus,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiFeiletUtforHandlingRequest(
     val id: Long,
     @field:NotBlank val handling: String,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiOppfolgingUtforHandlingRequest(
     val oppfolgingId: Long,
     @field:NotBlank val handling: String,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
     val informasjon: String? = null,
 )
 
 data class PgiSekvensnummerSettRequest(
     @field:NotBlank val dato: String,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiSekvensnummerSettForsteRequest(
     val resetSekvensnummer: Boolean = false,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiBegrunnelseRequest(
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiStatusEndringRequest(
     @field:NotBlank val status: String,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )
 
 data class PgiSynkroniseringSettIdRequest(
     val synkroniserFraId: Long,
-    @field:NotBlank @field:Size(max = 1000) val begrunnelse: String,
+    @field:NotBlank @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String,
 )

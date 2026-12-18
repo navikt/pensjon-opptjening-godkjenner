@@ -3,12 +3,15 @@ package no.nav.pensjonopptjening.godkjenning.shared.downstream
 import no.nav.pensjonopptjening.godkjenning.shared.http.QueryString
 import no.nav.pensjonopptjening.godkjenning.shared.http.RelativePath
 import no.nav.pensjonopptjening.godkjenning.shared.http.RequestBody
+import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import no.nav.pensjonopptjening.godkjenning.shared.identitet.PoppPersonIdValue
+import tools.jackson.databind.node.ObjectNode
 import no.nav.pensjonopptjening.godkjenning.shared.logging.AppLogger
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.web.client.HttpStatusCodeException
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
@@ -54,28 +57,80 @@ class PoppKlient(
         body: RequestBody,
         contentType: MediaType?,
         bestillingsreferanse: Bestillingsreferanse,
+        bestiller: Navident,
     ): HttpStatusCode {
-        val url = url(mål, path.value, query)
-        val headers = HttpHeaders().apply {
-            setBearerAuth(tokenkilde.brukertoken(mål))
-            accept = listOf(MediaType.APPLICATION_JSON)
-            if (contentType != null) this.contentType = contentType
-            settBestillingsreferanse(bestillingsreferanse)
-        }
+        val fødselsårskall = fødselsårskallType(method, path)
         return try {
-            restClient.method(method)
-                .uri(url)
-                .headers { it.addAll(headers) }
-                .apply {
-                    val bytes = body.asByteArray()
-                    if (bytes == null) contentLength(0) else body(bytes)
-                }
-                .retrieve()
-                .toEntity<ByteArray>()
-                .statusCode
+            val svar = sendSkrivekall(
+                mål, method, path, query, body, contentType, bestillingsreferanse, bestiller, fødselsårskall,
+            )
+            if (fødselsårskall == FødselsårsKall.OPPRETTER && svar.statusCode.is2xxSuccessful) {
+                krevEndringsId(svar.body)
+            }
+            svar.statusCode
         } catch (e: HttpStatusCodeException) {
             e.statusCode
         }
+    }
+
+    private fun sendSkrivekall(
+        mål: Mål,
+        method: HttpMethod,
+        path: RelativePath,
+        query: QueryString?,
+        body: RequestBody,
+        contentType: MediaType?,
+        bestillingsreferanse: Bestillingsreferanse,
+        bestiller: Navident,
+        fødselsårskall: FødselsårsKall?,
+    ): ResponseEntity<ByteArray> = restClient.method(method)
+        .uri(url(mål, path.value, query))
+        .headers { it.addAll(skrivekallHeaders(mål, contentType, bestillingsreferanse, bestiller, fødselsårskall)) }
+        .apply {
+            val bytes = skrivekallBytes(body, bestillingsreferanse, fødselsårskall)
+            if (bytes == null) contentLength(0) else body(bytes)
+        }
+        .retrieve()
+        .toEntity<ByteArray>()
+
+    private fun skrivekallHeaders(
+        mål: Mål,
+        contentType: MediaType?,
+        bestillingsreferanse: Bestillingsreferanse,
+        bestiller: Navident,
+        fødselsårskall: FødselsårsKall?,
+    ): HttpHeaders = HttpHeaders().apply {
+        setBearerAuth(tokenkilde.brukertoken(mål))
+        accept = listOf(MediaType.APPLICATION_JSON)
+        if (contentType != null) this.contentType = contentType
+        settBestillingsreferanse(bestillingsreferanse)
+        if (fødselsårskall != null) set(Nedstrømsheader.DELEGERT_IDENT.feltnavn, bestiller.value)
+    }
+
+    private fun skrivekallBytes(
+        body: RequestBody,
+        bestillingsreferanse: Bestillingsreferanse,
+        fødselsårskall: FødselsårsKall?,
+    ): ByteArray? = when (fødselsårskall) {
+        FødselsårsKall.OPPRETTER -> fødselsårsendringForPopp(body, bestillingsreferanse)
+        else -> body.asByteArray()
+    }
+
+    private fun fødselsårsendringForPopp(body: RequestBody, bestillingsreferanse: Bestillingsreferanse): ByteArray {
+        val endring = objectMapper.readValue(requireNotNull(body.asByteArray()), ObjectNode::class.java)
+        endring.remove("begrunnelse")
+        endring.put("referanse", "GODKJENNER-${bestillingsreferanse.bestillingId}")
+        return objectMapper.writeValueAsBytes(endring)
+    }
+
+    private fun krevEndringsId(svarBody: ByteArray?) {
+        check(objectMapper.readTree(requireNotNull(svarBody)).isIntegralNumber) { "POPP bekreftet ikke endrings-ID" }
+    }
+
+    private fun fødselsårskallType(method: HttpMethod, path: RelativePath): FødselsårsKall? = when {
+        method == HttpMethod.POST && path.value.matches(OPPRETT_FØDSELSÅR) -> FødselsårsKall.OPPRETTER
+        method == HttpMethod.DELETE && path.value.matches(UGYLDIGGJØR_FØDSELSÅR) -> FødselsårsKall.UGYLDIGGJØR
+        else -> null
     }
 
     fun hentJson(mål: Mål, sti: String): PoppSvar {
@@ -121,20 +176,6 @@ class PoppKlient(
         }
     }
 
-    fun slett(mål: Mål, sti: String): PoppSvar {
-        val headers = HttpHeaders().apply {
-            setBearerAuth(tokenkilde.brukertoken(mål))
-        }
-        return utførKall(mål.baseUrl) {
-            restClient.delete()
-                .uri(url(mål, sti))
-                .headers { it.addAll(headers) }
-                .retrieve()
-                .toBodilessEntity()
-            PoppSvar.Ok(objectMapper.nullNode())
-        }
-    }
-
     private fun utførKall(baseUrl: String, kall: () -> PoppSvar): PoppSvar = try {
         kall()
     } catch (e: HttpStatusCodeException) {
@@ -163,5 +204,12 @@ class PoppKlient(
         append(mål.baseUrl)
         append(sti)
         query?.let { append('?').append(it.value) }
+    }
+
+    private enum class FødselsårsKall { OPPRETTER, UGYLDIGGJØR }
+
+    private companion object {
+        val OPPRETT_FØDSELSÅR = Regex("/person/[1-9][0-9]*/foedselsaar")
+        val UGYLDIGGJØR_FØDSELSÅR = Regex("/person/[1-9][0-9]*/foedselsaar/[1-9][0-9]*")
     }
 }

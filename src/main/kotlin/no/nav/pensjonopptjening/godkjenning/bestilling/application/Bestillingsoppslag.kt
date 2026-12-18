@@ -3,10 +3,14 @@ package no.nav.pensjonopptjening.godkjenning.bestilling.application
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Miljø
+import no.nav.pensjonopptjening.godkjenning.shared.security.Kaller
 
 class Bestillingsoppslag(
     private val bestillingRepository: BestillingRepository,
 ) {
+    fun arbeidsliste(kaller: Kaller) = bestillingRepository.avgrensTilMiljø(kaller.opphav.miljø)
+        .hentArbeidsliste(kaller.actor)
+
     fun alle(miljø: Miljø, side: Int = 0, storrelse: Int = 20): List<LagretBestilling> {
         val page = PageRequest(side, storrelse)
         return bestillingRepository.avgrensTilMiljø(miljø).hentAlleBestillinger(page.side, page.storrelse)

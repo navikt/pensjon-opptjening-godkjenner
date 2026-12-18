@@ -44,9 +44,6 @@ class Plattformkonfigurasjon {
     @Bean
     fun målkatalog(miljøoppsett: Miljøoppsett): Målkatalog = miljøoppsett.målkatalog
 
-    @Bean
-    fun tidsregler(environment: Environment): Tidsregler = Tidsregler.fra(environment::getProperty)
-
     @Configuration(proxyBeanMethods = false)
     class Azure {
         @Bean

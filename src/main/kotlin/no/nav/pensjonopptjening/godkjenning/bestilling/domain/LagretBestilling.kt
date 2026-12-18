@@ -9,8 +9,7 @@ import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 
 data class NyBestilling(
     val opphav: Opphav,
-    val utløperAt: Instant,
-    val kall: LagretSkrivekall,
+    val grunnlag: Bestillingsgrunnlag,
     val opprettelse: Opprettelse,
 )
 
@@ -18,7 +17,7 @@ data class NyBestilling(
 data class LagretBestilling private constructor(
     val id: Long,
     val opphav: Opphav,
-    val utløperAt: Instant,
+    val utløperAt: Instant?,
     val kall: LagretSkrivekall,
     val bestillingsdigest: BestillingDigest,
     val opprettelse: Opprettelse,
@@ -93,7 +92,7 @@ data class LagretBestilling private constructor(
         }
 
     fun vurderBeslutning(tidspunkt: Instant): Beslutningsvurdering = when (val aktuell = tilstand) {
-        Tilstand.VenterPåGodkjenning -> if (!utløperAt.isAfter(tidspunkt)) {
+        Tilstand.VenterPåGodkjenning -> if (utløperAt != null && !utløperAt.isAfter(tidspunkt)) {
             Beslutningsvurdering.Utløpt
         } else {
             Beslutningsvurdering.KlarForGodkjenning
@@ -133,6 +132,8 @@ data class LagretBestilling private constructor(
         }
     }
 
+    fun tilstandenTillaterTilbaketrekking(): Boolean = tilstand == Tilstand.VenterPåGodkjenning
+
     fun erBestiltAv(aktør: Navident): Boolean = opprettelse.bestiller.value.equals(aktør.value, ignoreCase = true)
 
     fun medForløp(forløp: Bestillingsforløp): LagretBestilling = copy(forløp = forløp)
@@ -149,7 +150,7 @@ data class LagretBestilling private constructor(
         internal fun fraLagret(
             id: Long,
             opphav: Opphav,
-            utløperAt: Instant,
+            utløperAt: Instant?,
             kall: LagretSkrivekall,
             bestillingsdigest: BestillingDigest,
             opprettelse: Opprettelse,

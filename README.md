@@ -1,134 +1,98 @@
 # pensjon-opptjening-godkjenner
 
-Tjeneste for varig intern logging og fire-øyne-godkjenning i pensjonopptjening.
+Godkjenner dokumenterer hva teamet gjør gjennom Administrasjon, hvem som utfører handlingen, og hvilken person eller ressurs den gjelder. For endringer som krever fireøynekontroll, lagrer Godkjenner forslaget før det sendes til mottakerappen. Da kan en annen utvikler kontrollere både endringen og begrunnelsen.
 
-Godkjenner er teamets felles sporbarhets- og kontrollpunkt for handlinger i Administrasjon. Appen dokumenterer hvem som gjorde hva, i hvilket miljø og på hvilken person eller ressurs. For skrivekall mot POPP og Omsorg legger den fire-øyne-godkjenning og kontrollert utførelse oppå loggingen.
+Godkjenner har to separate løp:
 
-## Intensjoner
-
-Godkjenner er bygget for et lite internt utviklingsteam med følgende overordnede mål:
-
-- **Én varig, intern revisjonslogg:** Vi vil eie vår egen uforanderlige historikk i PostgreSQL over hva teamet har sett på og endret gjennom Administrasjon, slik at vi i etterkant kan avklare både om innbyggerdata ble endret og hvilket tjenstlig behov som lå bak et uttrekk, uten å være avhengig av best-effort eksterne loggkanaler.
-- **Kontroll etter risiko, ikke etter vane:** Lesing skal ikke bremses av godkjenningskø, men dokumenteres. Skriving som endrer data i POPP eller Omsorg skal kontrolleres av en annen utvikler før utførelse, men ha en sporbar nødventil (hasteoverstyring med ettergodkjenning) slik at ingen trenger å omgå løsningen når en produksjonssak haster.
-- **Synlighet også når noe feiler:** Vi vil se både hva som ble forsøkt og hvordan det gikk. Derfor registreres alle innsyn som `INTENSJON` før data hentes, og skrivekall som mister HTTP-svar blir stående i `KJORER` for manuell avstemming i stedet for å gjettes eller prøves på nytt automatisk.
-- **Tydelig ansvarsdeling mellom appene:** Godkjenner håndterer sporing, miljøisolasjon, godkjenning og trofast videresending av skrivekall. Administrasjon eier brukerflate og presentasjon (for eksempel Excel-generering for POL-innsyn). Mottakerappene (POPP og Omsorg) eier faglig validering av innhold og videre asynkron behandlingsstatus.
-- **Enkel drift uten å ofre miljøisolasjon:** Q0, Q1, Q2 og Q5 deler én instans og én database for lav driftskostnad, mens prod kjører helt separat. Miljøet utledes fra tokenet og låses på hver rad, slik at testmiljøene aldri kan se eller påvirke hverandres saker.
-- **Trinnvis innføring:** Vi tar i bruk Godkjenner én konkret flyt om gangen og justerer ut fra faktiske behov i teamet, i stedet for å bygge for alle tenkelige tilfeller på forhånd.
-
-## Hva vi gjør og hvorfor vi organiserer det i to løp
-
-Kjernen i Godkjenner er **varig, uforanderlig logging** i PostgreSQL. Vi har delt funksjonaliteten i **to uavhengige løp**, styrt av ett enkelt spørsmål: *endrer handlingen data slik at en annen utvikler må kontrollere den, eller er det en lesing som bare skal dokumenteres?*
-
-```text
-Varig logging av teamets handlinger
-├── 1. Innsynslogg (uten godkjenningskø)
-│       Én handlingsrad per brukerhandling og subjekt (gruppert på Nav-Handling-Id).
-│       Hvert kall under handlingen registreres i kall-listen som INTENSJON før data hentes,
-│       og avsluttes som FULLFORT eller FEILET når kallet er ferdig.
-│
-└── 2. Godkjenningspliktige skrivekall (fire-øyne)
-    ├── 2a. Ordinær fire-øyne-flyt
-    │       Skrivekallet lagres som bestilling → annen utvikler godkjenner eller avviser
-    │       → bestilleren utfører kallet mot mottakerappen.
-    ├── 2b. Hasteoverstyring med ettergodkjenning
-    │       Bestilleren utfører straks med begrunnelse når saken ikke kan vente,
-    │       og en annen utvikler ettergodkjenner eller avviser i etterkant.
-    └── 2c. Manuell avstemming
-            Reserveprosedyre når et sendt skrivekall blir stående i KJORER
-            uten HTTP-svar, slik at utfallet avklares uten dobbeltutførelse.
-```
-
-### Hvorfor disse valgene er gjort
-
-| Valg | Hvorfor vi har organisert det slik | Hvilken nytte det gir |
+| Løp | Hva skjer når brukeren sender forespørselen? | Eksempel |
 |---|---|---|
-| **Innsyn og skrivekall som to uavhengige løp** | Lesing endrer ikke data og skal ikke stoppes i en kø. Skriving endrer innbygger- eller behandlingsdata og trenger uavhengig kontroll. | Hver handling får riktig kontrollnivå uten unødig friksjon. Innsynsloggen holder seg enkel (`INTENSJON` til `FULLFORT` eller `FEILET`) uten kølogikk, mens bestillinger får utløpsfrist, integritetskontroll og vern mot dobbeltutførelse uten å komplisere leseflyter. |
-| **Gruppert handlingsrad med felles livsløp per kall** | En sidevisning i Administrasjon kan gjøre flere parallelle kall, og både forsøket og utfallet har verdi i etterkant. | Kall som deler `Nav-Handling-Id`, miljø, avsenderklient, aktør og subjekt samles i én rad i `innsynslogg` med en `kall`-liste (JSONB). Hvert enkelt kall starter som `INTENSJON` før data hentes og avsluttes som `FULLFORT` eller `FEILET`. Ny handling (eller reload) får ny `handling_id` og ny rad. |
-| **Fleksible subjekttyper i innsynsloggen** | Oppslag gjelder ulike ting: en konkret innbygger, en enkeltbehandling, en annen teknisk ressurs, eller en generell driftsliste. | `subjekt` peker på *det som ble slått opp*, og `subjekt_type` skiller mellom person (`PERSON_ID` når POPP-ID finnes, `FNR` bare når flyten allerede bruker FNR), behandling (`BEHANDLING`), annen ressurs (lagret direkte med ressurstypen, f.eks. `PGI_HENDELSE`, `PGI_OPPFOLGING`, `PGI` eller `FIL`) og driftslister uten subjekt (`null`) for å unngå kunstige personoppslag. |
-| **Egne spor for hasteoverstyring og avstemming** | Vanlige endringer skal godkjennes på forhånd. Kritiske produksjonssaker kan ikke alltid vente. Transportfeil midt i et skrivekall gir ukjent utfall. | Teamet slipper å omgå Godkjenner i hastesaker (hasteoverstyring bevarer begrunnelse og krav om ettergodkjenning), og unngår dobbeltutførelse ved ukjent transportfeil (manuell avstemming i stedet for blindt gjenforsøk). |
-| **Felles Q-instans med streng miljøisolasjon** | Teamet trenger lav driftskostnad i testmiljøene, men saker fra ett Q-miljø må aldri kunne påvirke et annet. | Q0, Q1, Q2 og Q5 deler én instans og én database, mens prod kjører helt separat. Miljøet utledes fra tokenets miljøscope, lagres uforanderlig på hver rad og brukes på alle oppslag, beslutninger og utgående kall. |
+| Innsyn | Godkjenner registrerer forsøket, henter data og logger utfallet uten å vente på godkjenning. | Personsøk, inntektshenting, PGI-oppslag og POL-innsyn |
+| Bestilling | Godkjenner lagrer forslaget. I normalflyten må en annen bruker godkjenne det før mottakerappen får skrivekallet. | Registrere eller ugyldiggjøre en fødselsårsendring i POPP |
 
-### Hvordan dette styrer bruken av Godkjenner
+Det er operasjonen som avgjør hvilket løp som brukes. Både et personsøk og en bestilling kan komme inn som `POST`.
 
-1. **Administrasjon skal lese eller utføre en operasjon via Godkjenner (person, PGI, inntekt, fødselsår):**
-   - Send kallet til Godkjenner med valgfri `Nav-Handling-Id`-header for å samle parallelle kall fra samme sidevisning i én rad.
-   - Godkjenner registrerer `INTENSJON`, utfører kallet mot POPP med brukerens OBO-token, avslutter kallet som `FULLFORT` eller `FEILET` og returnerer svaret.
-   - For flyter som ennå ikke går via egne Godkjenner-endepunkter kan Administrasjon registrere `INTENSJON` og avslutte kallet direkte via innsynslogg-API-et.
-2. **Administrasjon skal gjøre et POL-innsyn:**
-   - Send `personId`, obligatorisk 11-sifret `fnr` og `begrunnelse` til Godkjenner.
-   - Godkjenner kjører det samme innsynslivsløpet internt (`INTENSJON` → henter POPP og AFP API og kontrollerer `personId`/`fnr` → `FULLFORT` eller `FEILET`), og returnerer dataene. Administrasjon bygger deretter Excel-filen lokalt uten etterfølgende kvittering til Godkjenner.
-3. **Administrasjon skal endre data i POPP eller Omsorg (`POST`, `PUT`, `PATCH`, `DELETE`):**
-   - Send skrivekallet gjennom Godkjenner. Bestillingen lagres uten at mottakerappen kalles.
-   - En annen utvikler godkjenner eller avviser bestillingen fra arbeidskøen.
-   - Bestilleren utfører selv kallet etter godkjenning.
-   - Ved kritisk hastesak kan bestilleren hasteoverstyre med begrunnelse, men saken må ettergodkjennes etterpå.
-   - Hvis utførelsen henger i `KJORER` etter 2 minutter, sjekker en utvikler mottakerappen og avstemmer utfallet manuelt.
+## Fireøynekontroll av fødselsårsendringer
 
-## Ansvarsdeling
+### Fra forslag til endring i POPP
 
-| Part | Ansvar |
+1. **Bestilleren** foreslår et nytt fødselsår eller velger en tidligere fødselsårsendring som skal ugyldiggjøres. Bestilleren skriver en begrunnelse og velger **Send til godkjenning** i Administrasjon.
+2. **Godkjenner** lagrer bestillingen med status `NY` og returnerer bestillingsnummeret (HTTP 202). POPP er ikke endret. Nye bestillinger utløper ikke automatisk.
+3. **En annen bruker** åpner **Godkjenninger** i Administrasjon og kontrollerer personen, den foreslåtte endringen og begrunnelsen. Fødselsåret som ble vist ved bestilling, er et øyeblikksbilde. Godkjenner sjekker ikke på nytt om året er endret i mellomtiden.
+4. Brukeren velger **Godkjenn og utfør**. Godkjenner registrerer godkjenningen og starter kallet til POPP. Bestilleren trenger ikke være innlogget.
+5. **POPP** validerer og utfører endringen. Ved registrering må POPP returnere en numerisk endrings-ID. Ved ugyldiggjøring markerer POPP den eksisterende endringen som ugyldig i stedet for å slette den.
+
+Godkjenning og utførelse har hver sin status. `GODKJENT` viser at en annen bruker har godkjent forslaget. Først utførelsesstatusen viser hvordan kallet til POPP gikk.
+
+### Hvem står som ansvarlig i POPP?
+
+Ved **Godkjenn og utfør** bruker Godkjenner et token på vegne av den innloggede godkjenneren (On-Behalf-Of, OBO). For fødselsårsendringer sender Godkjenner også bestillerens `NAVident` i `Nav-Delegert-Ident`. POPP bruker bestillerens identitet i `ENDRET_AV` når det delegerte kallet er autorisert. Bestillingsloggen i Godkjenner viser hvem som godkjente og utførte kallet.
+
+POPP krever både autoriteten `PERSON_OPPDATER` og det delegerte scopet `foedselsaar.delegert`. Godkjenner sender bestillingsnummeret i `Nav-Godkjenning-Id` og et fingeravtrykk av bestillingsgrunnlaget i `Nav-Godkjenning-Digest`. Godkjenner kontrollerer grunnlaget mot godkjenningen. POPP kontrollerer formatet på disse verdiene, men slår ikke selv opp godkjenningen.
+
+**Begrunnelsen** forklarer hvorfor endringen er nødvendig og lagres i Godkjenner. Ved registrering får POPP en **referanse** til saken, for eksempel `GODKJENNER-12345` i `REFERANSE`, ikke begrunnelsesteksten.
+
+### Avvise eller trekke en bestilling
+
+- En annen bruker kan velge **Avvis** og oppgi en begrunnelse.
+- Bestilleren kan velge **Trekk bestilling** mens saken venter på godkjenning. Bestilleren kan ikke godkjenne eller avvise sin egen bestilling.
+
+Begge handlingene gir status `AVIST`. Bestillingsloggen skiller mellom avvisning og tilbaketrekking og viser hvem som utførte handlingen. Når bestilleren bekrefter avvisningen, setter Godkjenner `utdatert_at` og skjuler saken fra arbeidslisten. Bestillingen og historikken blir liggende i databasen.
+
+## Felles regler for bestillinger
+
+En bestilling er én sak med felles opplysninger om hvem som bestilte, hvilket miljø saken gjelder, begrunnelse, godkjenning og utførelse. Innholdet avhenger av handlingen: Et generelt skrivekall beskriver kallet som skal sendes. En fødselsårssak beskriver enten hvilket fødselsår som skal registreres, eller hvilken eksisterende fødselsårsendring som skal ugyldiggjøres.
+
+Godkjenner bruker typede handlinger internt og lagrer bestillingsgrunnlaget som JSON. Et SHA-256-fingeravtrykk av miljøet og det lagrede grunnlaget brukes til å oppdage endringer. Fingeravtrykket gir ikke i seg selv tilgang til mottakerappen.
+
+Administrasjon får et sammendrag og formatert JSON-tekst til visning, ikke det lagrede utførelsesgrunnlaget. Fødselsårssaker viser person-ID og relevante opplysninger om endringen. Generelle skrivekall viser mottaker, metode og sti, uten query eller request-body. Grunnlaget og bestillingsloggen beholdes for senere historikk; arbeidslisten er ikke en historikkvisning.
+
+Fødselsårsendringer har egne skjemaer og sender `begrunnelse` i forespørselen. Det generelle bestillingsmottaket for POPP og Omsorg tar imot `POST`, `PUT`, `PATCH` og `DELETE` med begrunnelsen i `Nav-Begrunnelse`. Også for generelle skrivebestillinger starter en annen bruker utførelsen med **Godkjenn og utfør**. Omsorg mottar et maskintoken og bestillerens identitet i `Nav-Delegert-Ident`.
+
+### Hasteoverstyring
+
+Hvis saken ikke kan vente, kan bestilleren oppgi en egen begrunnelse for hasteoverstyringen og starte utførelsen uten forhåndsgodkjenning. En annen bruker må deretter ettergodkjenne eller avvise. En avvisning i etterkant reverserer ikke endringen i mottakerappen.
+
+### Når utfallet er ukjent
+
+Godkjenner lagrer `KJORER` og loggfører starten i én databasetransaksjon før skrivekallet sendes. Selve HTTP-kallet skjer utenfor transaksjonen. Godkjenner lagrer utfallet og loggfører det i en ny transaksjon.
+
+Hvis forbindelsen brytes, kan mottakeren ha lagret endringen selv om Godkjenner ikke fikk svar. Saken kan også bli stående i `KJORER` hvis POPP ikke returnerer en endrings-ID ved registrering, eller hvis Godkjenner ikke får lagret utfallet. Godkjenner prøver ikke automatisk på nytt.
+
+Etter minst to minutter kan en utvikler kontrollere resultatet i mottakerappen og avstemme saken manuelt:
+
+| Hva viser kontrollen? | Hva gjør du? |
 |---|---|
-| **Administrasjon (innringer)** | Sender operasjoner (POL, person, PGI, inntekt, fødselsår) og godkjenningspliktige skrivekall til Godkjenner med gyldig bruker-JWT og nøyaktig ett aktivt miljøscope (`miljo.q0`, `miljo.q1`, `miljo.q2`, `miljo.q5` eller `miljo.prod`). Sender felles `Nav-Handling-Id` når flere parallelle kall hører til samme sidevisning eller oppdatering. Bygger Excel-filen lokalt etter POL-innsyn. |
-| **POPP og Omsorg (mottakere)** | Eier faglig validering av sti og innhold i skrivekall. Ved godkjent utførelse mottar POPP bestillerens OBO-token (forventet grunnlag for `ENDRET_AV` fra `NAVident`) samt headerne `Nav-Godkjenning-Id` og `Nav-Godkjenning-Digest`. Omsorg mottar maskintoken, `Nav-Delegert-Ident` med bestillerens `NAVident` og godkjenningsheaderne. |
-| **Utviklere i teamet** | Alle skrivemetoder (`POST`, `PUT`, `PATCH`, `DELETE`) i bestillingsmottaket krever godkjenning. Bestilleren kan ikke godkjenne eller avvise egen bestilling. Bare bestilleren kan utføre en godkjent bestilling eller starte hasteoverstyring. Godkjenning alene endrer ikke data i POPP eller Omsorg. Ingen varsling sendes automatisk: teamet sjekker ventelisten selv. |
-| **Drift og internkontroll** | Én instans og database deles av Q0, Q1, Q2 og Q5 (`dev-gcp`), med POPP-mål per Q-miljø og felles AFP- og Omsorg-mål per deploy. Prod (`prod-gcp`) har egen instans og database. Miljøisolasjon håndheves på serversiden ved hvert oppslag, hver beslutning og i bestillingens digest. Databasetriggere hindrer `UPDATE` og `DELETE` på `bestillingslogg`, og hindrer `DELETE` samt gjentatt eller innholdsendrende `UPDATE` på `innsynslogg` (triggere blokkerer ikke `TRUNCATE`). |
+| Mottakeren utførte kallet | Velg **Bekreftet utført**. Utførelsen får status `FULLFORT`. |
+| Mottakeren utførte ikke kallet | Velg **Bekreftet ikke utført**. Utførelsen går tilbake til `IKKE_STARTET`, slik at et nytt forsøk er mulig. |
+| Utfallet er fortsatt ukjent | La saken stå uavklart. Tiden som har gått, er ikke bevis på at kallet feilet. |
 
-## Begreper
+Mottakerappen har ansvaret for eventuell videre asynkron behandling. Godkjenner følger ikke opp hver enkelt aktivitet etter at mottakeren har bekreftet kallet.
 
-| Begrep | Betydning |
-|---|---|
-| **Innsynslogg** | Varig handlingsrad i `innsynslogg` med `handling_id`, valgfritt subjekt, begrunnelse, aktør, miljø, avsenderklient og en `kall`-liste (JSONB) der hvert kall har funksjonsnavn og status (`INTENSJON`, `FULLFORT` eller `FEILET`). |
-| **Subjekt (i innsynslogg)** | Peker på *det som ble slått opp* (ikke alltid en person). `subjekt_type` er `PERSON_ID` (POPPs person-ID), `FNR` (fødselsnummer), `BEHANDLING` (behandlings-ID) eller ressurstypen direkte for andre identifiserbare objekter (som `PGI_HENDELSE`, `PGI_OPPFOLGING`, `PGI` eller `FIL`). Generelle driftslister logges uten subjekt (`null`). |
-| **POL-innsyn** | Samlet uttrekk der Godkjenner henter og identitetskontrollerer data fra POPP og AFP API med brukerens OBO-token, lagrer én rad i `innsynslogg` med POPP `PERSON_ID`, og returnerer samlet svar. |
-| **Skrivekall** | Et HTTP-kall med `POST`, `PUT`, `PATCH` eller `DELETE` mot POPP eller Omsorg. `GET` og `HEAD` avvises i bestillingsflyten fordi lesinger ikke hører hjemme i godkjenningskøen. |
-| **Bestilling** | Et lagret skrivekall i `bestilling` med opphav (miljø og avsenderklient), bestiller, utløpstid (30 dager), SHA-256-digest over miljø og opprinnelig kall, godkjenningsforløp og utførelsesstatus. |
-| **Bestillingslogg** | Append-only hendelseslogg i `bestillingslogg` som dokumenterer godkjenning, avvisning, overstyring, utløp, utførelsesutfall og avstemming for en bestilling. |
-| **Hasteoverstyring** | Bestilleren utfører en `NY`-bestilling umiddelbart med begrunnelse. En annen bruker må ettergodkjenne eller avvise etterpå. |
-| **Avstemming** | Manuell bekreftelse av utfallet for en utførelse som har stått i `KJORER` i minst 2 minutter uten mottatt HTTP-svar. |
+## Innsyn uten godkjenningskø
 
-## Detaljerte flyter
+Godkjenner registrerer `INTENSJON` før det henter data. Hvert kall får deretter status `FULLFORT` eller `FEILET`. En åpen intensjon viser at forsøket er registrert, men at utfallet ikke er registrert.
 
-### 1. Innsynslogging og POL-innsyn
+For PGI-kall kan et gyldig JSON-svar med HTTP 200 gi `FULLFORT` selv om POPP svarer med `suksess: false`. Statusen viser da at Godkjenner mottok svaret. Den bekrefter ikke at POPP lagret eller endret data.
 
-1. **Handlingsgruppert innsynslogg:** Hvert kall knyttes til en `handling_id` fra `Nav-Handling-Id`-headeren (eller faller tilbake til `Nav-Call-Id` eller en generert UUID). Kall som deler `handling_id`, miljø, avsenderklient, aktør og subjekt samles i én rad i `innsynslogg` med hvert kall i `kall`-listen. Hvert kall starter som `INTENSJON` før data hentes og avsluttes som `FULLFORT` eller `FEILET` (med lukket feilårsak). Det finnes ingen tidsbasert deduplisering på tvers av ulike `handling_id`-verdier. Logger kan leses tilbake per miljø for et tidsrom på inntil 366 dager, med valgfrie filtre på aktør, subjekt, subjekttype og status.
-2. **POL-innsyn:**
-   - Administrasjon ber om POL-innsyn med `personId`, obligatorisk 11-sifret `fnr` og `begrunnelse`.
-   - Godkjenner følger samme livsløp internt: den lagrer først `status = INTENSJON` (`funksjon = "POL_INNSYN"`, `subjekt = PERSON_ID`) før noen kilde kalles (fail-closed hvis databasen ikke kan skrive).
-   - Deretter henter den fra POPP og kontrollerer at svaret matcher både `personId` og oppgitt `fnr`, før den henter utleveringer fra AFP API. Begge kallene bruker OBO-token på vegne av den innloggede brukeren.
-   - Ved identitetsavvik eller nedstrømsfeil oppdateres intensjonsraden til `status = FEILET` med en generell, PII-fri feilårsak (`IDENTITETSAVVIK`, `NEDSTROMS_HTTP_FEIL`, `NEDSTROMS_UTILGJENGELIG`, `UGYLDIG_SVAR` eller `UKJENT_FEIL`), og ingen persondata returneres.
-   - Når begge kilder har svart gyldig, oppdateres raden til `status = FULLFORT` før responsen sendes ut (fail-closed: feiler oppdateringen, returneres ingen data og raden blir stående som `INTENSJON`).
-   - Responsen sendes med `Cache-Control: no-store`, og Administrasjon bygger Excel-filen lokalt uten ekstra kall tilbake til Godkjenner.
+### Flere kall fra samme handling
 
-### 2. Skrivekall med fire-øyne-godkjenning
+En sidevisning kan hente både PGI-status og flere feillister. Administrasjon kan sende samme `Nav-Handling-Id` for disse kallene. Godkjenner samler kall med samme handlings-ID, miljø, avsenderklient, aktør og subjekt i én rad i `innsynslogg`. Hvert kall har sin egen status i JSONB-listen `kall`. En ny handlings-ID gir en ny rad, selv om kallene gjentas rett etter hverandre.
 
-1. **Bestiller** sender et skrivekall for POPP eller Omsorg (`bestem`, `start-innlesning` eller `hjelpestonad`). Godkjenner verifiserer JWT, `NAVident`, miljøscope (`miljo.*`) og avsenderklient (`azp`).
-2. Bare `POST`, `PUT`, `PATCH` og `DELETE` tillates (`GET` og `HEAD` avvises). Kallet lagres i `bestilling` med status `NY`, utløpstid på 30 dager og SHA-256-digest over miljø og opprinnelig JSON. Mottakerappen kalles ikke.
-3. Bestillingen dukker opp i arbeidskøen for kallermiljøet (de 100 nyeste sakene som venter på handling). Teamet sjekker ventelisten selv.
-4. **Godkjenner** (en annen bruker enn bestilleren) godkjenner bestillingen. Status blir `GODKJENT`, og beslutningen logges i `bestillingslogg` med digest.
-5. **Bestilleren** starter utførelsen innen 30 dager (720 timer) fra godkjenningen. Godkjenner kontrollerer bestilleridentitet og at gyldig godkjenningshendelse finnes i `bestillingslogg`.
-6. Godkjenner registrerer `KJORER` og `UTFORELSE_STARTET` i én databasetransaksjon før det eksterne kallet sendes.
-7. Kallet sendes utenfor transaksjonen til mottakermålet for bestillingens lagrede miljø:
-   - **POPP:** bruker bestillerens OBO-token samt `Nav-Godkjenning-Id` og `Nav-Godkjenning-Digest`.
-   - **Omsorg:** bruker maskintoken, `Nav-Delegert-Ident` med bestillerens `NAVident` samt `Nav-Godkjenning-Id` og `Nav-Godkjenning-Digest`.
-8. Hvis mottakeren svarer, lagres utfallet i en ny transaksjon som `FULLFORT` (`UTFORELSE_FULLFORT`) eller `FEILET` (`UTFORELSE_FEILET`). Ved manglende HTTP-svar blir bestillingen stående i `KJORER` for manuell avstemming.
+Subjektet er det som ble slått opp. Et personsøk kan ha fødselsnummer (`FNR`) som subjekt, mens et oppslag med POPPs person-ID bruker `PERSON_ID`. Andre oppslag kan gjelde en behandling eller en PGI-hendelse. En generell driftsliste har ikke ett bestemt subjekt. Godkjenner registrerer derfor ikke et personoppslag for alle som står på listen.
 
-**Avvisning:** En annen bruker enn bestilleren kan avvise bestillingen med begrunnelse (1–1000 tegn). Status blir `AVIST` (eller `ETTERGODKJENNING_AVVIST` ved ettergodkjenning), og begrunnelsen lagres i `bestillingslogg`.
+### POL-innsyn
 
-### 3. Hasteoverstyring og avstemming
+1. Administrasjon sender `personId`, fødselsnummer og begrunnelse. Godkjenner registrerer forsøket med POPPs person-ID som subjekt.
+2. Godkjenner henter data fra POPP og kontrollerer både person-ID og fødselsnummer før det henter utleveringer fra AFP API. Begge kallene skjer på vegne av den innloggede brukeren.
+3. Ved identitetsavvik eller feil fra en kilde registrerer Godkjenner `FEILET` med en generell feilårsak og returnerer ikke persondata.
+4. Når begge svarene er kontrollert, registrerer Godkjenner `FULLFORT` før det returnerer dataene med `Cache-Control: no-store`. Hvis utfallet ikke kan lagres, får ikke Administrasjon dataene.
 
-- **Hasteoverstyring:** Bestilleren kan hasteutføre en `NY`-bestilling med begrunnelse. Godkjenner lagrer `OVERRIDET` i `bestillingslogg`, setter `KJORER` og sender kallet straks. Etter utførelse krever saken ettergodkjenning (`ETTERGODKJENT` eller `ETTERGODKJENNING_AVVIST`) fra en annen bruker.
-- **Avstemming:** Det finnes ingen bakgrunnsjobb eller egen `MÅ_AVSTEMMES`-status. Manuell avstemming er et sikkerhetsnett mot dobbeltutførelse når utfallet av et sendt skrivekall er ukjent:
-  - **Hvorfor en bestilling kan bli stående i `KJORER`:** Godkjenner lagrer `KJORER` før HTTP-kallet sendes og lagrer `FULLFORT` eller `FEILET` først når mottakeren svarer. Hvis det ikke kommer noe HTTP-svar tilbake, forblir bestillingen i `KJORER`. Det kan skje ved read timeout (30 sekunder) mens POPP eller Omsorg likevel fullfører og lagrer endringen, ved nettverksbrudd på returen, ved at Godkjenner-poden avsluttes midt i kallet, eller ved databasefeil i Godkjenner etter mottatt svar.
-  - **Hvorfor Godkjenner ikke automatisk markerer `FEILET` eller prøver på nytt:** Et HTTP-feilsvar (`4xx`/`5xx`) betyr at mottakeren avviste kallet, og da markerer Godkjenner `FEILET`. Uten HTTP-svar er utfallet genuint ukjent: mottakeren kan allerede ha utført skrivekallet. Fordi skrivekall mot POPP og Omsorg ikke generelt er idempotente, ville automatisk gjenforsøk eller fri opplåsing risikere dobbeltutførelse.
-  - **Slik avstemmes saken:** Når en bestilling har stått i `KJORER` i minst 2 minutter (sikkerhetsmargin så man ikke kolliderer med et pågående kall), sjekker en utvikler faktisk tilstand i mottakerappen og registrerer utfallet:
-    - `BEKREFTET_UTFORT`: mottakeren utførte kallet. Utførelsen settes til `FULLFORT` med opprinnelig utfører og starttid.
-    - `BEKREFTET_IKKE_UTFORT`: mottakeren utførte ikke kallet. Utførelsen settes tilbake til `IKKE_STARTET`, slik at bestilleren kan kjøre bestillingen på nytt uten ny godkjenningsrunde.
-    - Hvis utfallet fortsatt er ukjent, blir saken stående uavklart uten automatisk gjenforsøk.
+Administrasjon lager Excel-filen etterpå. `FULLFORT` bekrefter derfor uthentingen fra POPP og AFP API, ikke at filen ble laget eller lastet ned.
 
-## Identifikatorer og tid
+## Miljø og lagring
 
-- Database-ID-er i `bestilling`, `bestillingslogg` og `innsynslogg` er `BIGINT GENERATED ALWAYS AS IDENTITY`.
-- `NAVident` identifiserer brukeren fra JWT (maks 20 tegn).
-- Fødselsnummer er 11 siffer (`FNR` i `innsynslogg`), og POPP person-ID er numerisk (`PERSON_ID` i `innsynslogg`).
-- Avsenderklient lagres som UUID fra tokenets `azp`-claim.
-- Alle tidspunkter i API og database lagres i UTC (`timestamptz`), ment for lokal visning i `Europe/Oslo`.
+Q0, Q1, Q2 og Q5 deler én Godkjenner-instans og én PostgreSQL-database i `dev-gcp`. Hvert Q-miljø har eget POPP-mål. AFP API og Omsorg har felles mål på tvers av Q-miljøene. Produksjon har egen instans og database i `prod-gcp`.
+
+Godkjenner utleder miljøet fra ett aktivt miljøscope i brukertokenet, for eksempel `miljo.q2`. `NAVident` identifiserer brukeren og `azp` identifiserer avsenderklienten. Godkjenner avgrenser arbeidslisten og beslutningene til brukerens autoriserte miljø. Ved utførelse velger Godkjenner mottaker ut fra bestillingens lagrede miljø.
+
+PostgreSQL tildeler radene numeriske ID-er. `bestilling` inneholder grunnlaget og gjeldende status. `bestillingslogg` bevarer hendelsene for bestillingen. `innsynslogg` oppdateres når nye kall legges til eller får et utfall. Tidspunkter representeres som `Instant` i Kotlin og `timestamptz` i PostgreSQL.

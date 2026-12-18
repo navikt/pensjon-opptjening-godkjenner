@@ -32,7 +32,7 @@ internal fun NamedParameterJdbcOperations.lagreTestbestilling(bestilling: Lagret
             "miljo" to bestilling.opphav.miljø.name,
             "klientId" to bestilling.opphav.avsender.value,
             "bestillingsstatus" to bestilling.status.name,
-            "utloperAt" to bestilling.utløperAt.tilDatabaseTid(),
+            "utloperAt" to requireNotNull(bestilling.utløperAt).tilDatabaseTid(),
             "skrivekallJson" to bestilling.kall.json,
             "digest" to bestilling.bestillingsdigest.value,
             "utforelsesstatus" to utførelse.status.name,

@@ -72,7 +72,7 @@ class AvstemmingServiceTest {
             avstemming.avstem(testkaller("checker"), id, Avstemmingsutfall.BEKREFTET_UTFORT, "grunn"),
         )
         verify(miljøbestillinger, times(0)).avstem(any(), any(), any(), any(), any())
-        verify(logs, times(0)).opprettLogg(any(), any(), any(), any(), any(), anyOrNull())
+        verify(logs, times(0)).opprett(any())
     }
 
     @Test
@@ -85,6 +85,6 @@ class AvstemmingServiceTest {
             avstemming.avstem(testkaller("checker"), id, Avstemmingsutfall.BEKREFTET_UTFORT, "grunn"),
         )
         verify(miljøbestillinger, times(0)).avstem(any(), any(), any(), any(), any())
-        verify(logs, times(0)).opprettLogg(any(), any(), any(), any(), any(), anyOrNull())
+        verify(logs, times(0)).opprett(any())
     }
 }

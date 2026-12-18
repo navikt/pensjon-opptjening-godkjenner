@@ -29,6 +29,7 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRep
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.testkall
 import no.nav.pensjonopptjening.godkjenning.bestilling.testkaller
+import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.KlientId
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Miljø
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
@@ -65,8 +66,8 @@ class UtførTest {
 
     @Test
     fun `bestilleren får utførelsesrett og registreres som utfører`() {
-        whenever(miljøbestillinger.claimUtførelse(eq(id), eq("bestiller"), any(), any())) doReturn true
-        whenever(miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())) doReturn true
+        whenever(miljøbestillinger.krevUtførelse(eq(id), eq(Navident.fra("bestiller")), any(), any())) doReturn true
+        whenever(miljøbestillinger.registrerUtførelsesresultat(any(), any())) doReturn true
         whenever(utfører.utfør(argThat { aktør.value == "bestiller" })) doReturn Utførelsesresultat.Fullført(200)
 
         val resultat = assertIs<GodkjenningsResultat.Ok<LagretBestilling>>(utfør.utfør(testkaller("bestiller"), id))
@@ -92,7 +93,7 @@ class UtførTest {
             }
         }
         val utførMedSporetTransaksjon = Utfør(repository, logs, utfører, sporetTransaksjon, clock)
-        whenever(miljøbestillinger.claimUtførelse(eq(id), eq("bestiller"), any(), any())) doReturn true
+        whenever(miljøbestillinger.krevUtførelse(eq(id), eq(Navident.fra("bestiller")), any(), any())) doReturn true
         whenever(utfører.utfør(any())) doAnswer {
             utførerKaltUtenforTransaksjon = !aktivTransaksjon
             throw IllegalStateException("Uventet feil")
@@ -102,8 +103,8 @@ class UtførTest {
 
         assertEquals(1, fullførteTransaksjoner)
         assertTrue(utførerKaltUtenforTransaksjon)
-        verify(logs, times(1)).opprettLogg(any(), any(), eq(Bestillingshendelse.UTFORELSE_STARTET), any(), any(), anyOrNull())
-        verify(miljøbestillinger, times(0)).endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())
+        verify(logs, times(1)).opprett(argThat { hendelse == Bestillingshendelse.UTFORELSE_STARTET })
+        verify(miljøbestillinger, times(0)).registrerUtførelsesresultat(any(), any())
     }
 
     @Test
@@ -113,15 +114,15 @@ class UtførTest {
         assertIs<GodkjenningsResultat.UgyldigTilstand>(utfør.utfør(testkaller("annen"), id))
 
         verify(miljøbestillinger, times(0)).markerUtløpt(any(), any(), any())
-        verify(miljøbestillinger, times(0)).claimUtførelse(any(), any(), any(), any())
+        verify(miljøbestillinger, times(0)).krevUtførelse(any(), any(), any(), any())
         verify(utfører, times(0)).utfør(any())
-        verify(logs, times(0)).opprettLogg(any(), any(), any(), any(), any(), anyOrNull())
+        verify(logs, times(0)).opprett(any())
     }
 
     @Test
     fun `bestilleren gjenkjennes uavhengig av store og små bokstaver`() {
-        whenever(miljøbestillinger.claimUtførelse(eq(id), eq("BESTILLER"), any(), any())) doReturn true
-        whenever(miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())) doReturn true
+        whenever(miljøbestillinger.krevUtførelse(eq(id), eq(Navident.fra("BESTILLER")), any(), any())) doReturn true
+        whenever(miljøbestillinger.registrerUtførelsesresultat(any(), any())) doReturn true
         whenever(utfører.utfør(argThat { aktør.value == "BESTILLER" })) doReturn Utførelsesresultat.Fullført(200)
 
         assertIs<GodkjenningsResultat.Ok<LagretBestilling>>(utfør.utfør(testkaller("BESTILLER"), id))
@@ -131,7 +132,7 @@ class UtførTest {
 
     @Test
     fun `bestilling uten utførelsesrett gjør ikke eksternt kall`() {
-        whenever(miljøbestillinger.claimUtførelse(eq(id), eq("bestiller"), any(), any())) doReturn false
+        whenever(miljøbestillinger.krevUtførelse(eq(id), eq(Navident.fra("bestiller")), any(), any())) doReturn false
 
         assertIs<GodkjenningsResultat.UgyldigTilstand>(utfør.utfør(testkaller("bestiller"), id))
 
@@ -144,7 +145,7 @@ class UtførTest {
 
         assertIs<GodkjenningsResultat.UgyldigTilstand>(utfør.utfør(testkaller("bestiller"), id))
 
-        verify(miljøbestillinger, times(0)).claimUtførelse(any(), any(), any(), any())
+        verify(miljøbestillinger, times(0)).krevUtførelse(any(), any(), any(), any())
         verify(utfører, times(0)).utfør(any())
     }
 
@@ -161,44 +162,44 @@ class UtførTest {
 
         assertIs<GodkjenningsResultat.UgyldigTilstand>(utfør.utfør(testkaller("bestiller"), id))
 
-        verify(miljøbestillinger, times(0)).claimUtførelse(any(), any(), any(), any())
+        verify(miljøbestillinger, times(0)).krevUtførelse(any(), any(), any(), any())
         verify(utfører, times(0)).utfør(any())
     }
 
     @Test
     fun `godkjent bestilling kan utføres innen 30 dager`() {
-        whenever(miljøbestillinger.claimUtførelse(eq(id), eq("bestiller"), any(), any())) doReturn true
-        whenever(miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())) doReturn true
+        whenever(miljøbestillinger.krevUtførelse(eq(id), eq(Navident.fra("bestiller")), any(), any())) doReturn true
+        whenever(miljøbestillinger.registrerUtførelsesresultat(any(), any())) doReturn true
         whenever(logs.sisteGodkjentTidspunkt(eq(id), any())) doReturn clock.instant().minus(Duration.ofDays(29))
         whenever(utfører.utfør(argThat { aktør.value == "bestiller" })) doReturn Utførelsesresultat.Fullført(200)
 
         assertIs<GodkjenningsResultat.Ok<LagretBestilling>>(utfør.utfør(testkaller("bestiller"), id))
 
-        verify(miljøbestillinger, times(1)).claimUtførelse(eq(id), eq("bestiller"), any(), any())
+        verify(miljøbestillinger, times(1)).krevUtførelse(eq(id), eq(Navident.fra("bestiller")), any(), any())
         verify(utfører, times(1)).utfør(argThat { aktør.value == "bestiller" })
     }
 
     @Test
     fun `godkjent bestilling utløper etter 30 dager`() {
         whenever(logs.sisteGodkjentTidspunkt(eq(id), any())) doReturn clock.instant().minus(Duration.ofDays(30))
-        whenever(miljøbestillinger.markerUtløpt(eq(id), eq("bestiller"), any())) doReturn true
+        whenever(miljøbestillinger.markerUtløpt(eq(id), eq(Navident.fra("bestiller")), any())) doReturn true
 
         assertIs<GodkjenningsResultat.Utløpt>(utfør.utfør(testkaller("bestiller"), id))
 
-        verify(miljøbestillinger, times(1)).markerUtløpt(eq(id), eq("bestiller"), any())
-        verify(miljøbestillinger, times(0)).claimUtførelse(any(), any(), any(), any())
+        verify(miljøbestillinger, times(1)).markerUtløpt(eq(id), eq(Navident.fra("bestiller")), any())
+        verify(miljøbestillinger, times(0)).krevUtførelse(any(), any(), any(), any())
         verify(utfører, times(0)).utfør(any())
-        verify(logs).opprettLogg(any(), any(), eq(Bestillingshendelse.EXPIRED), any(), any(), anyOrNull())
+        verify(logs).opprett(argThat { hendelse == Bestillingshendelse.EXPIRED })
     }
 
     @Test
     fun `bestilling med godkjent status men uten godkjenningsbeslutning utløper uten utførelse`() {
         whenever(logs.sisteGodkjentTidspunkt(eq(id), any())) doReturn null
-        whenever(miljøbestillinger.markerUtløpt(eq(id), eq("bestiller"), any())) doReturn true
+        whenever(miljøbestillinger.markerUtløpt(eq(id), eq(Navident.fra("bestiller")), any())) doReturn true
 
         assertIs<GodkjenningsResultat.Utløpt>(utfør.utfør(testkaller("bestiller"), id))
 
-        verify(miljøbestillinger, times(0)).claimUtførelse(any(), any(), any(), any())
+        verify(miljøbestillinger, times(0)).krevUtførelse(any(), any(), any(), any())
         verify(utfører, times(0)).utfør(any())
     }
 }

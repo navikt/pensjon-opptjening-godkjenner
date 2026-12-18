@@ -89,6 +89,7 @@ class PoppKlientTest {
             body = RequestBody.Bytes(body),
             contentType = MediaType.APPLICATION_JSON,
             bestillingsreferanse = referanse,
+            bestiller = no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident.fra("A123456"),
         )
 
         server.verify()
@@ -145,8 +146,8 @@ class PoppKlientTest {
         )
         whenever(miljøbestillinger.findById(bestilling.id)) doReturn bestilling
         whenever(bestillingslogg.sisteGodkjentTidspunkt(bestilling.id, bestilling.bestillingsdigest)) doReturn clock.instant()
-        whenever(miljøbestillinger.claimUtførelse(eq(bestilling.id), eq("bestiller"), any(), any())) doReturn true
-        whenever(miljøbestillinger.endreUtførelsesstatus(any(), any(), any(), anyOrNull(), anyOrNull(), any())) doReturn true
+        whenever(miljøbestillinger.krevUtførelse(eq(bestilling.id), eq(no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident.fra("bestiller")), any(), any())) doReturn true
+        whenever(miljøbestillinger.registrerUtførelsesresultat(any(), any())) doReturn true
         whenever(tokenkilde.brukertoken(q1)) doReturn "q1-token"
         server.expect(requestTo(q1.baseUrl + sti))
             .andExpect(method(HttpMethod.PUT))
@@ -180,6 +181,7 @@ class PoppKlientTest {
             body = RequestBody.Empty,
             contentType = MediaType.APPLICATION_JSON,
             bestillingsreferanse = referanse,
+            bestiller = no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident.fra("A123456"),
         )
 
         server.verify()
@@ -199,6 +201,7 @@ class PoppKlientTest {
             body = RequestBody.Empty,
             contentType = null,
             bestillingsreferanse = referanse,
+            bestiller = no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident.fra("A123456"),
         )
 
         assertEquals(HttpStatus.BAD_REQUEST, response)

@@ -8,6 +8,7 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.lagretTestbestilling
 import no.nav.pensjonopptjening.godkjenning.bestilling.testkall
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretSkrivekall
 
+import no.nav.pensjonopptjening.godkjenning.shared.identitet.Navident
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Opphav
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.KlientId
 import no.nav.pensjonopptjening.godkjenning.shared.miljo.Miljø
@@ -120,7 +121,7 @@ class AvstemmingConcurrencyIntegrationTest {
         val claimTidspunkt = Instant.now()
         assertEquals(
             true,
-            repository.avgrensTilMiljø(Miljø.Q2).claimUtførelse(id, "new-executor", claimTidspunkt, claimTidspunkt.minus(Duration.ofDays(30))),
+            repository.avgrensTilMiljø(Miljø.Q2).krevUtførelse(id, Navident.fra("new-executor"), claimTidspunkt, claimTidspunkt.minus(Duration.ofDays(30))),
         )
         val claimed = jdbc.queryForMap(
             "SELECT bestillingsstatus, utforelsesstatus, utfort_av, utforelse_startet_at FROM bestilling WHERE id = :id",
@@ -131,9 +132,9 @@ class AvstemmingConcurrencyIntegrationTest {
         assertEquals("new-executor", claimed["utfort_av"])
         assertNotNull(claimed["utforelse_startet_at"])
 
-        val secondClaim = repository.avgrensTilMiljø(Miljø.Q2).claimUtførelse(
+        val secondClaim = repository.avgrensTilMiljø(Miljø.Q2).krevUtførelse(
             id,
-            "another-executor",
+            Navident.fra("another-executor"),
             Instant.now(),
             Instant.now().minus(Duration.ofDays(30)),
         )
@@ -169,7 +170,7 @@ class AvstemmingConcurrencyIntegrationTest {
 
         assertEquals(
             true,
-            repository.avgrensTilMiljø(Miljø.Q2).claimUtførelse(id, "executor", tidspunkt, tidspunkt.minus(Duration.ofDays(30))),
+            repository.avgrensTilMiljø(Miljø.Q2).krevUtførelse(id, Navident.fra("executor"), tidspunkt, tidspunkt.minus(Duration.ofDays(30))),
         )
         assertEquals(LagretBestilling.Utførelsesstatus.KJORER, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.utførelse?.status)
     }
@@ -181,9 +182,9 @@ class AvstemmingConcurrencyIntegrationTest {
 
         assertEquals(
             false,
-            repository.avgrensTilMiljø(Miljø.Q2).claimUtførelse(id, "executor", tidspunkt, tidspunkt.minus(Duration.ofDays(30))),
+            repository.avgrensTilMiljø(Miljø.Q2).krevUtførelse(id, Navident.fra("executor"), tidspunkt, tidspunkt.minus(Duration.ofDays(30))),
         )
-        assertEquals(true, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, "executor", tidspunkt))
+        assertEquals(true, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, Navident.fra("executor"), tidspunkt))
 
         val row = jdbc.queryForMap(
             "SELECT bestillingsstatus, utforelsesstatus FROM bestilling WHERE id = :id",
@@ -197,7 +198,7 @@ class AvstemmingConcurrencyIntegrationTest {
     fun `bestilling med aktiv utførelse kan ikke markeres utløpt`() {
         val id = saveKjører(Instant.now().minusSeconds(60), poppKall)
 
-        assertEquals(false, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, "executor", Instant.now()))
+        assertEquals(false, repository.avgrensTilMiljø(Miljø.Q2).markerUtløpt(id, Navident.fra("executor"), Instant.now()))
         assertEquals(LagretBestilling.Bestillingsstatus.GODKJENT, repository.avgrensTilMiljø(Miljø.Q2).findById(id)?.status)
     }
 

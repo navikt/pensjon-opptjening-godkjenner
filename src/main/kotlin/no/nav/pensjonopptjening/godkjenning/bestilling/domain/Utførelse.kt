@@ -65,10 +65,14 @@ sealed interface Utførelse {
         init {
             require(!avsluttetAt.isBefore(startetAt)) { "Feil kan ikke registreres før utførelse startet" }
             require(httpStatus == null || httpStatus in 100..599) { "Ugyldig HTTP-status" }
-            require(feil.isNotBlank() && feil.length <= 500) { "Ugyldig feilbeskrivelse" }
+            require(feil.isNotBlank() && feil.length <= MAKS_FEILLENGDE) { "Ugyldig feilbeskrivelse" }
         }
 
         override val status = LagretBestilling.Utførelsesstatus.FEILET
+
+        companion object {
+            const val MAKS_FEILLENGDE = 500
+        }
     }
 
     companion object {

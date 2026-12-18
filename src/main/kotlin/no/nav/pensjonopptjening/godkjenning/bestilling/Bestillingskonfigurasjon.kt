@@ -15,7 +15,6 @@ import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRep
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.SkrivekallJson
 import no.nav.pensjonopptjening.godkjenning.bestilling.web.BestillingPresenter
-import no.nav.pensjonopptjening.godkjenning.shared.config.Tidsregler
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.Målkatalog
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.OmsorgKlient
 import no.nav.pensjonopptjening.godkjenning.shared.downstream.PoppKlient
@@ -40,10 +39,9 @@ class Bestillingskonfigurasjon {
     @Bean
     fun bestill(
         bestillinger: BestillingRepository,
-        tidsregler: Tidsregler,
         meterRegistry: MeterRegistry,
         clock: Clock,
-    ) = Bestill(bestillinger, tidsregler, meterRegistry, clock)
+    ) = Bestill(bestillinger, meterRegistry, clock)
 
     @Bean
     fun godkjenn(
@@ -65,7 +63,7 @@ class Bestillingskonfigurasjon {
     fun bestillingsoppslag(bestillinger: BestillingRepository) = Bestillingsoppslag(bestillinger)
 
     @Bean
-    fun bestillingPresenter(clock: Clock) = BestillingPresenter(clock)
+    fun bestillingPresenter(clock: Clock, objectMapper: ObjectMapper) = BestillingPresenter(clock, objectMapper)
 
     @Bean
     fun bestillingsutfører(poppKlient: PoppKlient, målkatalog: Målkatalog, omsorgKlient: OmsorgKlient): Bestillingsutfører =

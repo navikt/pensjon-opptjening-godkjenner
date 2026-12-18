@@ -55,7 +55,7 @@ class InnsynsloggController(
             actor = kaller.actor,
             funksjon = Innsynsfunksjon.fra(request.funksjon),
             subjekt = request.subjekt?.tilDomene(),
-            begrunnelse = request.begrunnelse?.trim()?.takeIf(String::isNotEmpty)?.let(Begrunnelse::fra),
+            begrunnelse = Begrunnelse.fraEllerNull(request.begrunnelse),
         )
         return ResponseEntity.status(HttpStatus.CREATED).body(InnsynSvar.Registrert(registrert.logg.toDto()))
     }
@@ -214,7 +214,7 @@ data class InnsynsSubjektDto(
 data class RegistrerInnsynRequest(
     @field:NotBlank @field:Size(max = 100) val funksjon: String,
     @field:Valid val subjekt: InnsynsSubjektRequest? = null,
-    @field:Size(max = 1000) val begrunnelse: String? = null,
+    @field:Size(max = Begrunnelse.MAKS_LENGDE) val begrunnelse: String? = null,
 )
 
 enum class AvsluttetInnsynsstatus {

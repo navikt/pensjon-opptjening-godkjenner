@@ -1,11 +1,13 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.application
 
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.BestillingDigest
 import java.time.Clock
 import java.time.Instant
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Hasteoverstyrt
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Ordinær
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.NyBestillingslogg
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
 import no.nav.pensjonopptjening.godkjenning.shared.logging.AppLogger
@@ -28,22 +30,27 @@ class Godkjenn(
         val bestillinger = bestillingRepository.avgrensTilMiljø(kaller.opphav.miljø)
         val bestilling = bestillinger.findById(id) ?: return GodkjenningsResultat.IkkeFunnet("Fant ikke bestilling med ID $id")
 
+        if (BestillingDigest.beregn(kaller.opphav.miljø, bestilling.kall) != bestilling.bestillingsdigest) {
+            return GodkjenningsResultat.UgyldigTilstand("Endret bestillingsgrunnlag")
+        }
         val tidspunkt = clock.instant()
         when (val vurdering = bestilling.vurderBeslutning(tidspunkt)) {
             LagretBestilling.Beslutningsvurdering.KlarForGodkjenning,
             LagretBestilling.Beslutningsvurdering.KlarForEttergodkjenning -> Unit
 
             LagretBestilling.Beslutningsvurdering.Utløpt -> {
-                if (!bestillinger.endreStatusHvisUendret(bestilling, LagretBestilling.Bestillingsstatus.UTLOPT, actor.value, tidspunkt)) {
+                if (!bestillinger.endreStatusHvisUendret(bestilling, LagretBestilling.Bestillingsstatus.UTLOPT, actor, tidspunkt)) {
                     return GodkjenningsResultat.UgyldigTilstand("Bestillingen er endret. Hent den på nytt.")
                 }
-                bestillingsloggRepository.opprettLogg(
-                    bestillingId = id,
-                    aktør = actor,
-                    hendelse = Bestillingshendelse.EXPIRED,
-                    bestillingsdigest = bestilling.bestillingsdigest,
-                    opprettetAt = tidspunkt,
-                    detaljer = "approval expired",
+                bestillingsloggRepository.opprett(
+                    NyBestillingslogg(
+                        bestillingId = id,
+                        aktør = actor,
+                        hendelse = Bestillingshendelse.EXPIRED,
+                        bestillingsdigest = bestilling.bestillingsdigest,
+                        opprettetAt = tidspunkt,
+                        detaljer = "approval expired",
+                    ),
                 )
                 return GodkjenningsResultat.Utløpt("Bestilling $id er utløpt")
             }
@@ -64,17 +71,19 @@ class Godkjenn(
         }
         val godkjentBestilling = bestilling.medForløp(nyttForløp)
         val ettergodkjenning = nyttForløp is Hasteoverstyrt
-        if (!bestillinger.endreStatusHvisUendret(bestilling, godkjentBestilling.status, actor.value, tidspunkt)) {
+        if (!bestillinger.endreStatusHvisUendret(bestilling, godkjentBestilling.status, actor, tidspunkt)) {
             return GodkjenningsResultat.UgyldigTilstand("Bestillingen er endret. Hent den på nytt.")
         }
-        bestillingsloggRepository.opprettLogg(
-            bestillingId = id,
-            aktør = actor,
-            hendelse = if (ettergodkjenning) Bestillingshendelse.ETTERGODKJENT else Bestillingshendelse.GODKJENT,
-            bestillingsdigest = bestilling.bestillingsdigest,
-            opprettetAt = tidspunkt,
+        bestillingsloggRepository.opprett(
+            NyBestillingslogg(
+                bestillingId = id,
+                aktør = actor,
+                hendelse = if (ettergodkjenning) Bestillingshendelse.ETTERGODKJENT else Bestillingshendelse.GODKJENT,
+                bestillingsdigest = bestilling.bestillingsdigest,
+                opprettetAt = tidspunkt,
+            ),
         )
-        log.info("Bestilling $id godkjent; venter på eksplisitt utførelse")
+        log.info("Bestilling $id godkjent")
         return GodkjenningsResultat.Ok(godkjentBestilling to tidspunkt)
     }
 }

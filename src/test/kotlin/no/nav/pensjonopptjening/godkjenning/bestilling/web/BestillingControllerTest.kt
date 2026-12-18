@@ -2,7 +2,9 @@
 
 package no.nav.pensjonopptjening.godkjenning.bestilling.web
 
+import com.github.tomakehurst.wiremock.client.WireMock
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.BestillingDigest
+import no.nav.pensjonopptjening.godkjenning.shared.test.TestMiljø
 
 import no.nav.pensjonopptjening.godkjenning.innsyn.endreInnsynsaktor
 import no.nav.pensjonopptjening.godkjenning.innsyn.enesteInnsynsloggId
@@ -168,7 +170,7 @@ class BestillingControllerTest {
             assertTrue(!respons.body().contains(bestilling.id.toString()))
         }
         mapOf(
-            "godkjenn" to "{}",
+            "godkjenn-og-utfor" to "{}",
             "avvis" to grunn,
             "utfor" to "{}",
             "overstyr" to grunn,
@@ -186,15 +188,24 @@ class BestillingControllerTest {
     }
 
     @Test
-    fun `godkjenning fra en annen bruker lagrer godkjent bestilling uten å starte utførelse`() {
+    fun `en annen bruker godkjenner og utfører en vanlig skrivebestilling i ett kall`() {
         val bestilling = lagBestilling(Bestillingsstatus.NY)
-        val response = patchWithoutBody("/api/godkjenning/${bestilling.id}/godkjenn")
-        assert(response.statusCode() == 200)
-        assert(response.body().contains("\"type\":\"GODKJENT\""))
-        assert(response.body().contains("\"status\":\"GODKJENT\""))
-        val oppdatert = bestillingRepository.avgrensTilMiljø(Miljø.Q2).findById(bestilling.id)
-        assert(oppdatert?.status == Bestillingsstatus.GODKJENT)
-        assert(oppdatert?.utførelse?.status == LagretBestilling.Utførelsesstatus.IKKE_STARTET)
+        val kilder = TestMiljø.wireMock
+        kilder.resetAll()
+        try {
+            kilder.stubFor(WireMock.post(WireMock.urlEqualTo("/behandling")).willReturn(WireMock.aResponse().withStatus(201)))
+
+            val response = patchWithoutBody("/api/godkjenning/${bestilling.id}/godkjenn-og-utfor")
+
+            assertEquals(200, response.statusCode())
+            assertTrue(response.body().contains("\"type\":\"UTFORT\""))
+            val oppdatert = bestillingRepository.avgrensTilMiljø(Miljø.Q2).findById(bestilling.id)
+            assertEquals(Bestillingsstatus.GODKJENT, oppdatert?.status)
+            assertEquals(LagretBestilling.Utførelsesstatus.FULLFORT, oppdatert?.utførelse?.status)
+            kilder.verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo("/behandling")))
+        } finally {
+            kilder.resetAll()
+        }
     }
 
     @Test
@@ -237,7 +248,7 @@ class BestillingControllerTest {
     @Test
     fun `godkjenning av ukjent bestillings-ID gir 404`() {
         val response = patch(
-            "/api/godkjenning/999999/godkjenn",
+            "/api/godkjenning/999999/godkjenn-og-utfor",
             """{"godkjentAv": "saksbehandler"}"""
         )
         assert(response.statusCode() == 404)
@@ -247,7 +258,7 @@ class BestillingControllerTest {
     fun `bestillerens forsøk på å godkjenne egen bestilling gir 409`() {
         val bestilling = lagBestilling(Bestillingsstatus.NY, opprettetAv = "saksbehandler")
         val response = patch(
-            "/api/godkjenning/${bestilling.id}/godkjenn",
+            "/api/godkjenning/${bestilling.id}/godkjenn-og-utfor",
             "{}",
             aktør = "saksbehandler",
         )
@@ -258,7 +269,7 @@ class BestillingControllerTest {
     fun `ny godkjenning av en allerede godkjent bestilling gir 409`() {
         val bestilling = lagBestilling(Bestillingsstatus.GODKJENT)
         val response = patch(
-            "/api/godkjenning/${bestilling.id}/godkjenn",
+            "/api/godkjenning/${bestilling.id}/godkjenn-og-utfor",
             """{"godkjentAv": "saksbehandler2"}"""
         )
         assert(response.statusCode() == 409)
@@ -274,7 +285,7 @@ class BestillingControllerTest {
         assert(response.statusCode() == 200)
         val oppdatert = bestillingRepository.avgrensTilMiljø(Miljø.Q2).findById(bestilling.id)
         assert(oppdatert?.status == Bestillingsstatus.AVIST)
-        val logg = bestillingsloggRepository.findByBestillingId(bestilling.id).single()
+        val logg = bestillingsloggRepository.finnForBestilling(bestilling.id).single()
         assertEquals(Bestillingshendelse.AVVIST, logg.hendelse)
         assertEquals("Manglar dokumentasjon", logg.detaljer)
         assertEquals(bestilling.bestillingsdigest, logg.bestillingsdigest)
@@ -426,12 +437,14 @@ class BestillingControllerTest {
         val savedId = jdbc.lagreTestbestilling(bestilling)
         if (status == Bestillingsstatus.GODKJENT && bestilling.utførelse.status == LagretBestilling.Utførelsesstatus.IKKE_STARTET) {
             val godkjenningstidspunkt = godkjentAt ?: tidspunkt
-            bestillingsloggRepository.opprettLogg(
-                bestillingId = savedId,
-                aktør = Navident.fra("checker"),
-                hendelse = Bestillingshendelse.GODKJENT,
-                bestillingsdigest = bestilling.bestillingsdigest,
-                opprettetAt = godkjenningstidspunkt,
+            bestillingsloggRepository.opprett(
+                no.nav.pensjonopptjening.godkjenning.bestilling.domain.NyBestillingslogg(
+                    bestillingId = savedId,
+                    aktør = Navident.fra("checker"),
+                    hendelse = Bestillingshendelse.GODKJENT,
+                    bestillingsdigest = bestilling.bestillingsdigest,
+                    opprettetAt = godkjenningstidspunkt,
+                ),
             )
         }
         val found = bestillingRepository.avgrensTilMiljø(miljø).findById(savedId) ?: throw IllegalStateException("findById($savedId) returned null")
@@ -466,7 +479,7 @@ class BestillingControllerTest {
 
     private fun send(builder: HttpRequest.Builder, aktør: String?): HttpResponse<String> =
         client.send(
-            builder.header("Authorization", "Bearer ${oauth.testtoken(aktør)}").build(),
+            builder.header("Nav-Begrunnelse", "Testgrunn").header("Authorization", "Bearer ${oauth.testtoken(aktør)}").build(),
             HttpResponse.BodyHandlers.ofString(),
         )
 }

@@ -1,11 +1,13 @@
 package no.nav.pensjonopptjening.godkjenning.bestilling.application
 
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.BestillingDigest
 import java.time.Clock
 import java.time.Instant
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Hasteoverstyrt
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingsforløp.Ordinær
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Bestillingshendelse
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.LagretBestilling
+import no.nav.pensjonopptjening.godkjenning.bestilling.domain.NyBestillingslogg
 import no.nav.pensjonopptjening.godkjenning.bestilling.domain.Overstyring
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingRepository
 import no.nav.pensjonopptjening.godkjenning.bestilling.persistence.BestillingsloggRepository
@@ -41,10 +43,11 @@ class Overstyr(
         tidspunkt: Instant,
     ): GodkjenningsResultat<Utførelsesløp.Klargjort> {
         val bestilling = bestillinger.findById(id) ?: return GodkjenningsResultat.IkkeFunnet("Fant ikke bestilling")
+        if (BestillingDigest.beregn(bestilling.opphav.miljø, bestilling.kall) != bestilling.bestillingsdigest) return ikkeKlar()
         if (bestilling.vurderOverstyring() != LagretBestilling.Overstyringsvurdering.Klar || !bestilling.erBestiltAv(aktør)) {
             return ikkeKlar()
         }
-        if (!bestilling.utløperAt.isAfter(tidspunkt)) {
+        if (bestilling.utløperAt?.isAfter(tidspunkt) == false) {
             return GodkjenningsResultat.Utløpt("Bestilling er utløpt")
         }
 
@@ -61,19 +64,22 @@ class Overstyr(
         begrunnelse: Begrunnelse,
         tidspunkt: Instant,
     ): GodkjenningsResultat<Utførelsesløp.Klargjort> {
-        if (!bestillinger.markerOverride(bestilling.id, aktør.value, begrunnelse.value, tidspunkt)) {
+        val overstyring = Overstyring(aktør, tidspunkt, begrunnelse)
+        if (!bestillinger.markerOverstyring(bestilling.id, overstyring)) {
             return ikkeKlar()
         }
-        bestillingsloggRepository.opprettLogg(
-            bestillingId = bestilling.id,
-            aktør = aktør,
-            hendelse = Bestillingshendelse.OVERRIDET,
-            bestillingsdigest = bestilling.bestillingsdigest,
-            opprettetAt = tidspunkt,
-            detaljer = begrunnelse.value,
+        bestillingsloggRepository.opprett(
+            NyBestillingslogg(
+                bestillingId = bestilling.id,
+                aktør = aktør,
+                hendelse = Bestillingshendelse.OVERRIDET,
+                bestillingsdigest = bestilling.bestillingsdigest,
+                opprettetAt = tidspunkt,
+                detaljer = begrunnelse.value,
+            ),
         )
         return GodkjenningsResultat.Ok(
-            Utførelsesløp.Klargjort(bestilling.medForløp(Hasteoverstyrt(Overstyring(aktør.value, tidspunkt, begrunnelse.value)))),
+            Utførelsesløp.Klargjort(bestilling.medForløp(Hasteoverstyrt(overstyring))),
         )
     }
 
@@ -83,7 +89,7 @@ class Overstyr(
         aktør: Navident,
         tidspunkt: Instant,
     ): GodkjenningsResultat<Utførelsesløp.Klargjort> {
-        if (!bestillinger.claimOverrideExecution(bestilling.id, aktør.value, tidspunkt)) {
+        if (!bestillinger.krevOverstyringsutførelse(bestilling.id, aktør, tidspunkt)) {
             return ikkeKlar()
         }
         return GodkjenningsResultat.Ok(Utførelsesløp.Klargjort(bestilling, "overstyrt utførelse forsøkt på nytt"))

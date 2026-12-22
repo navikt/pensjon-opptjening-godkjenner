@@ -19,9 +19,11 @@ import no.nav.security.token.support.spring.SpringTokenValidationContextHolder
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.ObjectMapper
 import java.net.URI
+import java.time.Duration
 
 /** Samler tverrgående miljøoppsett, utgående klienter og Azure-tokenoppsett for appen. */
 @Configuration(proxyBeanMethods = false)
@@ -31,8 +33,15 @@ class Plattformkonfigurasjon {
         PoppKlient(tokenkilde, restClient, objectMapper)
 
     @Bean
-    fun afpKlient(tokenkilde: Tokenkilde, restClient: RestClient, objectMapper: ObjectMapper) =
-        AfpKlient(tokenkilde, restClient, objectMapper)
+    fun afpKlient(tokenkilde: Tokenkilde, restClient: RestClient, objectMapper: ObjectMapper): AfpKlient {
+        val afpRestClient = restClient.mutate()
+            .requestFactory(SimpleClientHttpRequestFactory().apply {
+                setConnectTimeout(Duration.ofSeconds(5))
+                setReadTimeout(Duration.ofSeconds(60))
+            })
+            .build()
+        return AfpKlient(tokenkilde, afpRestClient, objectMapper)
+    }
 
     @Bean
     fun omsorgKlient(tokenkilde: Tokenkilde, restClient: RestClient) = OmsorgKlient(tokenkilde, restClient)
